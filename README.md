@@ -366,6 +366,27 @@ app.MustRegister(db.AsModule())
 `m.RegisterLifecycle(provider)` adapts a service that implements the NestJS
 interfaces directly.
 
+### Fail-fast boot
+
+Robust systems fail at startup, not on the first request that happens to
+touch a broken dependency:
+
+```go
+app := grove.MustNew(          // invalid config aborts startup
+    grove.WithProviderWarmup(), // build lazy singletons before listening
+)
+app.ValidateOnStart()          // module graph, exports, duplicate routes/providers
+```
+
+`WarmProviders()` can also be called directly (tests, custom boot
+sequences). It builds every singleton once, skips transients and
+request-scoped providers, and aggregates failures with their DI keys.
+Unhandled 5xx responses are logged with method, path, matched route,
+status, request id, and the real error; clients still receive the
+sanitized `{"error","status"}` envelope, so internals never leak.
+
+`grove new` generates this wiring by default.
+
 ## 🖥️ CLI
 
 ```text
@@ -383,6 +404,7 @@ Create:
 
 Develop:
   build       Vet, test and compile the project
+  check       Format, vet, test and audit the project
   dev         Run with restart on file changes
   start       Run the application
   test        Run the project tests
@@ -417,6 +439,8 @@ grove start --prod                      # run the app (go run .)
 grove test                              # run the project tests
 grove test -- -race ./...               # pass go test flags after --
 grove build                             # vet + test + compile
+grove check                             # gofmt + vet + tests + architecture audit
+grove check --skip-tests                # fast formatting + architecture gate
 grove wire --emit                       # generate wire_gen.go static DI wiring
 grove graph --format mermaid            # module graph (mermaid|dot|json)
 grove routes                            # source-level route table
@@ -449,12 +473,20 @@ modules:
 `grove graph --format mermaid|dot|json` prints the same source-level
 module graph for review.
 
+`grove check` is the maintainability gate to run before committing or in CI:
+it fails on unformatted files (`gofmt -l`), vet or test failures, and the same
+module/wiring/architecture audit as `grove doctor`. New projects ship with a
+`grove.arch.yaml` contract and a README that documents `grove check`, so the
+project starts with reviewable boundaries instead of retrofitting them later.
+
 Generated code compiles — CI even builds a fresh scaffold to prove it.
 
 ## Development
 
 ```bash
 make test     # go test ./...
+make check    # format check + vet + tests + build
+make doctor   # framework architecture and wiring audit
 make race     # go test -race ./... (needs cgo)
 make cover    # coverage profile + per-function summary
 make bench    # benchmarks with allocation counts
@@ -495,8 +527,9 @@ grove/
 ```
 
 Package rules: `core` composes the leaf packages; leaves never import
-`core` or each other (except `middleware` → `router, logger`;
-`metrics` → `router`; `pipes`/`auth` → `router, core` for HttpError).
+upward (except `middleware` → `router, logger`; `metrics` → `router`;
+`pipes`/`auth` → `router, core` for HttpError; `grovtest` → `core, config,
+di, router`; and `openapi` → `core, router`).
 No cycles, no global mutable state.
 
 HTTP engine: `Grove → Chi → net/http`. Chi

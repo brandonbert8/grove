@@ -67,8 +67,17 @@ interfaces plus composition.
 
 Dependency direction: bottom layer `{router, di, config, logger}` ←
 `core` ← `{middleware, metrics, pipes, auth, grovtest, openapi}`; `cli` is
-standalone (templates only); `examples/*` compose everything. `core` never imports upward, so there are
-no cycles.
+standalone (templates only); `examples/*` compose everything. `core` never
+imports upward, so there are no cycles. `grovtest` may use `config`, `di`, and
+`router` to build realistic test applications, and `openapi` may use `router`
+for HTTP mounting; neither package is allowed to import other feature packages.
+
+The dependency direction is executable, not just a convention. `grove doctor`
+scans non-test Go files under `packages/` and reports imports that cross a
+forbidden boundary. This keeps changes reviewable and catches architectural
+regressions before they become package cycles. `make check` remains the
+fast, dependency-free local gate; `grove doctor` adds the architecture and
+module-graph audit.
 
 ## HTTP engine: Grove → Chi → net/http
 
@@ -224,6 +233,29 @@ Grove copies NestJS developer experience, never its runtime magic:
   pairs (`IssuePair`/`Rotate` over a `RefreshStore`, in-memory
   included), secrets wired from `config` (`JWT_SECRET` +
   `WithRequired` fail-fast).
+- **Fail-fast boot.** Lazy singletons keep provider order irrelevant,
+  but they can hide a broken graph until the first request. `App.
+  WarmProviders` resolves every singleton once (transients and
+  request-scoped providers are skipped) and joins all failures, while
+  `WarmProvidersOnStart` / `WithProviderWarmup` runs it after module
+  initialization and before the listener opens. `ValidateOnStart`
+  remains side-effect free and audits modules, exports, providers, and
+  duplicate routes. The `grove new` scaffold enables both by default and
+  uses `MustNew` so config errors abort boot instead of falling back to
+  development defaults.
+- **Observable failures.** The default error path logs unhandled 5xx
+  errors with method, path, matched route pattern, status, request id,
+  and the real error before writing the sanitized JSON envelope. Clients
+  never see internals; operators still get correlation with the request
+  logs produced by `middleware.Logging`.
+- **Maintainable by default.** `grove check` is one gate for local and
+  CI use: `gofmt -l`, `go vet`, `go test`, then the same module/wiring/
+  architecture audit as `grove doctor` (reused via `AuditProject`, so
+  the two commands cannot drift). `grove new` scaffolds a
+  `grove.arch.yaml` contract and a README documenting the gate, so new
+  projects start with reviewable boundaries. Generated modules use
+  `grove.Build` instead of hand-rolled `Controllers` closures, keeping
+  wiring to one expression per controller.
 - **Test harness.** `packages/grovtest` drives `App.Handler()` through
   `httptest` with JSON bodies, `Bearer`, `Decode[T]`, `RequireStatus`
   — the `Test.createTestingModule` equivalent without a server.

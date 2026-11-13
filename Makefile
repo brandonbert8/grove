@@ -1,7 +1,17 @@
-.PHONY: build test race cover bench vet fmt lint run-hello grove-version tidy build-cli
+.PHONY: build check fmt-check test race cover bench vet fmt lint doctor run-hello grove-version tidy build-cli
 
 build:
 	go build ./...
+
+check: fmt-check vet test build
+
+fmt-check:
+	@unformatted="$$(gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then \
+		echo "$$unformatted"; \
+		echo "run 'gofmt -w .' to fix formatting" >&2; \
+		exit 1; \
+	fi
 
 # build-cli stamps the release version into the binary.
 # VERSION defaults to dev; releases pass VERSION=vX.Y.Z.
@@ -24,6 +34,9 @@ bench:
 
 vet:
 	go vet ./...
+
+doctor:
+	go run ./cmd/grove doctor
 
 fmt:
 	gofmt -l -w .

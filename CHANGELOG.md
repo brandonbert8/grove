@@ -8,6 +8,27 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `di.Container.Warm` / `grove.App.WarmProviders` eagerly build lazy
+  singletons and aggregate every failure, so a broken dependency graph
+  fails during boot instead of on the first request. Enable automatic
+  boot-time warmup with `App.WarmProvidersOnStart()` or
+  `grove.WithProviderWarmup()`.
+- Unhandled 5xx handler errors are now logged with method, path, matched
+  route pattern, status, request id, and the real cause, while clients
+  keep receiving the sanitized JSON envelope.
+- `grove new` now scaffolds `MustNew`, `ValidateOnStart`,
+  `WarmProvidersOnStart`, and export scoping so generated projects start
+  from fail-fast defaults instead of development fallbacks.
+- `grove check` runs the maintainability gate in one pass: `gofmt -l`,
+  `go vet`, `go test` (skippable with `--skip-tests`), and the same
+  module/wiring/architecture audit as `grove doctor` via the shared
+  `AuditProject` helper.
+- `grove new` also scaffolds a `grove.arch.yaml` contract and a README
+  documenting the layout and `grove check`, so new projects start with
+  reviewable module boundaries.
+- Generated modules and the scaffolded hello module now use `grove.Build`
+  instead of a hand-rolled `grove.Controllers` closure, keeping controller
+  wiring to one expression and modeling the idiomatic form.
 - `grove routes` command: source-level (AST) HTTP route table with
   `--format table|json`, `--method`, and `--prefix` filters. Reports
   non-literal prefixes/paths as notices instead of guessing.
