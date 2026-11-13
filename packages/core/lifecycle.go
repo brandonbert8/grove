@@ -71,6 +71,14 @@ func (a *App) RunWith(o ServerOptions) error {
 		a.cleanupModules(timeout)
 		return fmt.Errorf("grove: module startup failed: %w", err)
 	}
+	if a.warmProviders {
+		// Eagerly build lazy singletons before the listener opens: wiring
+		// failures become boot failures, never first-request 500s.
+		if err := a.WarmProviders(); err != nil {
+			a.cleanupModules(timeout)
+			return err
+		}
+	}
 
 	srv := &http.Server{
 		Addr:              addr,

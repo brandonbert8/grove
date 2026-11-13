@@ -96,6 +96,10 @@ type App struct {
 	// validateOnStart runs App.Validate before OnStart hooks (opt-in via
 	// ValidateOnStart or WithValidation).
 	validateOnStart bool
+	// warmProviders eagerly builds lazy singletons after module
+	// initialization and before listening (opt-in via
+	// WarmProvidersOnStart or WithProviderWarmup).
+	warmProviders bool
 }
 
 // StartFunc boots a resource (DB pool, cron, queue) before serving.
@@ -163,6 +167,13 @@ func WithGlobalPrefix(prefix string, excluded ...string) Option {
 // option form of ValidateOnStart.
 func WithValidation() Option {
 	return func(a *App) { a.validateOnStart = true }
+}
+
+// WithProviderWarmup eagerly builds lazy singleton providers after module
+// initialization and before listening. It is the option form of
+// WarmProvidersOnStart.
+func WithProviderWarmup() Option {
+	return func(a *App) { a.warmProviders = true }
 }
 
 // SetGlobalPrefix scopes every subsequently registered controller route.
@@ -433,6 +444,27 @@ func (a *App) VerifyExports() error {
 	}
 	return nil
 }
+
+// WarmProviders eagerly resolves every lazily registered singleton so a
+// broken dependency graph fails during boot instead of on the first
+// request that touches it. Transient and request-scoped providers are
+// skipped because they are not process-wide state.
+//
+// It is safe to call more than once: the container caches singletons.
+// Prefer WarmProvidersOnStart (or WithProviderWarmup) in production so
+// this happens automatically before the server accepts traffic.
+func (a *App) WarmProviders() error {
+	if err := a.Container.Warm(); err != nil {
+		return fmt.Errorf("grove: provider warmup failed: %w", err)
+	}
+	return nil
+}
+
+// WarmProvidersOnStart makes Run/Listen warm providers after module
+// initialization hooks and before listening. This turns lazy singletons
+// into fail-fast boot checks: a missing dependency or a failing
+// constructor aborts startup instead of surfacing as a request error.
+func (a *App) WarmProvidersOnStart() { a.warmProviders = true }
 
 // OnStart registers app-wide hooks that run in order before Run starts
 // listening (open shared pools, start crons, warm caches). For resources

@@ -2,9 +2,11 @@ package di
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"sort"
 	"sync"
 )
 
@@ -319,6 +321,36 @@ func (c *Container) MustResolve(name string) any {
 		panic(err)
 	}
 	return v
+}
+
+// Warm eagerly builds every lazily registered singleton once, in stable
+// key order, and returns all failures joined. Already-built singletons
+// are skipped; transient and request-scoped registrations are ignored
+// because they are not shared process-wide state.
+//
+// Call it before serving traffic so a broken dependency graph surfaces
+// during boot instead of on the first request that happens to resolve
+// the provider (and instead of under concurrent first-request load).
+func (c *Container) Warm() error {
+	c.state.mu.Lock()
+	names := make([]string, 0, len(c.state.entries))
+	for name, e := range c.state.entries {
+		if e.lifetime == Singleton && e.factory != nil {
+			names = append(names, name)
+		}
+	}
+	c.state.mu.Unlock()
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	errs := make([]error, 0, len(names))
+	for _, name := range names {
+		if _, err := c.Resolve(name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // scopeKey carries a *Scope in a context.Context.
