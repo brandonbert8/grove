@@ -117,6 +117,8 @@ func NewRootCommand() *cobra.Command {
 	buildCmd.GroupID = groupDevelop
 	testCmd := newTestCommand(g)
 	testCmd.GroupID = groupDevelop
+	checkCmd := newCheckCommand(g)
+	checkCmd.GroupID = groupDevelop
 	routesCmd := newRoutesCommand(g)
 	routesCmd.GroupID = groupInspect
 	graphCmd := newGraphCommand(g)
@@ -130,7 +132,7 @@ func NewRootCommand() *cobra.Command {
 	versionCmd := newVersionCommand()
 	versionCmd.GroupID = groupOther
 
-	root.AddCommand(newCmd, generateCmd, devCmd, startCmd, buildCmd, testCmd, routesCmd, graphCmd, doctorCmd, lintCmd, wireCmd, versionCmd)
+	root.AddCommand(newCmd, generateCmd, devCmd, startCmd, buildCmd, testCmd, checkCmd, routesCmd, graphCmd, doctorCmd, lintCmd, wireCmd, versionCmd)
 	root.InitDefaultHelpCmd()
 	for _, c := range root.Commands() {
 		if c.Name() == "help" {
@@ -355,6 +357,7 @@ func newNewCommand(g *globalOpts) *cobra.Command {
 				"",
 				r.Command("grove g module users"),
 				r.Command("grove routes"),
+				r.Command("grove check"),
 			})
 			return nil
 		},

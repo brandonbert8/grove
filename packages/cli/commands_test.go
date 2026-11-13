@@ -210,9 +210,9 @@ func TestNewFullOutput(t *testing.T) {
 		t.Fatalf("exit = %d\n%s", code, stdout)
 	}
 	for _, want := range []string{
-		"◆ Grove", "CREATE", "go.mod", "main.go", "README.md",
+		"◆ Grove", "CREATE", "go.mod", "main.go", "README.md", "grove.arch.yaml",
 		filepath.Join("modules", "hello", "module.go"), "✔", "Next steps:",
-		"go mod tidy", "http://localhost:3000",
+		"go mod tidy", "http://localhost:3000", "grove check",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("output missing %q:\n%s", want, stdout)

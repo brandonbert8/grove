@@ -121,3 +121,27 @@ func TestDoctorRejectsInvalidArchYAML(t *testing.T) {
 		t.Fatalf("output:\n%s", stdout)
 	}
 }
+
+func TestCheckPackageBoundaries(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"packages/core/app.go": `package core
+
+import "example.com/demo/packages/middleware"
+`,
+		"packages/router/router.go": `package router
+
+import "example.com/demo/packages/di"
+`,
+	})
+	result, err := CheckPackageBoundaries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Problems) != 2 {
+		t.Fatalf("problems = %v, want 2", result.Problems)
+	}
+	if !strings.Contains(strings.Join(result.Problems, "\n"), `core/app.go imports forbidden package "middleware"`) {
+		t.Fatalf("problems = %v", result.Problems)
+	}
+}

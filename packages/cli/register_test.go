@@ -29,8 +29,8 @@ func TestScaffoldChanges(t *testing.T) {
 	if base != filepath.Join(parent, "demo") {
 		t.Fatalf("base = %q", base)
 	}
-	if len(changes) != 8 {
-		t.Fatalf("changes = %v, want 8 CREATE", changes)
+	if len(changes) != 9 {
+		t.Fatalf("changes = %v, want 9 CREATE", changes)
 	}
 	for _, c := range changes {
 		if !strings.HasPrefix(c.Path, "demo"+string(filepath.Separator)) {

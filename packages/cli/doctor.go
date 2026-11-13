@@ -58,6 +58,59 @@ func newGraphCommand(g *globalOpts) *cobra.Command {
 	return cmd
 }
 
+// AuditResult is the shared architecture report used by `grove doctor`
+// and `grove check`.
+type AuditResult struct {
+	Problems  []string
+	Modules   int
+	Providers int
+}
+
+// AuditProject runs the source-level architecture audit: docs/config
+// lint, DI wiring, module graph/cycles, grove.arch.yaml rules, and
+// framework package boundaries. It never renders output, so tests and
+// other commands can reuse it.
+func AuditProject(dir string) (AuditResult, error) {
+	var res AuditResult
+	lintRes, err := Lint(dir)
+	if err != nil {
+		return res, err
+	}
+	res.Problems = append(res.Problems, lintRes.Warnings...)
+
+	wireRes, err := WireCheck(dir)
+	if err != nil {
+		return res, err
+	}
+	res.Providers = wireRes.Providers
+	res.Problems = append(res.Problems, wireRes.Warnings...)
+
+	graphRes, err := Graph(dir)
+	if err != nil {
+		return res, err
+	}
+	res.Modules = len(graphRes.Modules)
+	if res.Modules == 0 {
+		res.Problems = append(res.Problems, "no *grove.ModuleDef literals found (source graph is empty)")
+	}
+	archRules, err := LoadArchRules(dir)
+	if err != nil {
+		return res, err
+	}
+	if archRules == nil || archRules.ForbidCycles {
+		res.Problems = append(res.Problems, graphCycleProblems(graphRes)...)
+	}
+	res.Problems = append(res.Problems, archRules.Check(graphRes)...)
+	res.Problems = append(res.Problems, graphRes.Notices...)
+
+	boundaries, err := CheckPackageBoundaries(dir)
+	if err != nil {
+		return res, err
+	}
+	res.Problems = append(res.Problems, boundaries.Problems...)
+	return res, nil
+}
+
 // newDoctorCommand builds `grove doctor`: one audit across modules,
 // wiring, docs and configuration.
 func newDoctorCommand(g *globalOpts) *cobra.Command {
@@ -76,44 +129,18 @@ func newDoctorCommand(g *globalOpts) *cobra.Command {
 				return fail(r, 1, "Could not run doctor", err.Error(), "", err)
 			}
 
-			var problems []string
-			lintRes, err := Lint(cwd)
+			res, err := AuditProject(cwd)
 			if err != nil {
 				return fail(r, 1, "Could not run doctor", err.Error(), "Run inside a Grove project (a directory with go.mod).", err)
 			}
-			problems = append(problems, lintRes.Warnings...)
-
-			wireRes, err := WireCheck(cwd)
-			if err != nil {
-				return fail(r, 1, "Could not run doctor", err.Error(), "", err)
-			}
-			problems = append(problems, wireRes.Warnings...)
-
-			graphRes, err := Graph(cwd)
-			if err != nil {
-				return fail(r, 1, "Could not run doctor", err.Error(), "", err)
-			}
-			if len(graphRes.Modules) == 0 {
-				problems = append(problems, "no *grove.ModuleDef literals found (source graph is empty)")
-			}
-			archRules, err := LoadArchRules(cwd)
-			if err != nil {
-				return fail(r, 1, "Could not read grove.arch.yaml", err.Error(), "Fix the YAML or remove the file.", err)
-			}
-			if archRules == nil || archRules.ForbidCycles {
-				problems = append(problems, graphCycleProblems(graphRes)...)
-			}
-			problems = append(problems, archRules.Check(graphRes)...)
-			problems = append(problems, graphRes.Notices...)
-
-			for _, p := range problems {
+			for _, p := range res.Problems {
 				r.Warning(p)
 			}
-			if len(problems) > 0 {
-				r.Failure(fmt.Sprintf("%d problem(s)", len(problems)), "Fix the warnings above, then rerun grove doctor.", "")
+			if len(res.Problems) > 0 {
+				r.Failure(fmt.Sprintf("%d problem(s)", len(res.Problems)), "Fix the warnings above, then rerun grove doctor.", "")
 				return &exitError{code: 1, err: fmt.Errorf("doctor found problems")}
 			}
-			r.Success(fmt.Sprintf("Doctor clean: %d module(s), %d provider(s)", len(graphRes.Modules), wireRes.Providers))
+			r.Success(fmt.Sprintf("Doctor clean: %d module(s), %d provider(s)", res.Modules, res.Providers))
 			return nil
 		},
 	}

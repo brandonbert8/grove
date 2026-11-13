@@ -58,8 +58,8 @@ func TestScaffoldSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes) != 8 {
-		t.Fatalf("changes = %v, want 8 files", changes)
+	if len(changes) != 9 {
+		t.Fatalf("changes = %v, want 9 files", changes)
 	}
 
 	gomod, err := os.ReadFile(filepath.Join(base, "go.mod"))

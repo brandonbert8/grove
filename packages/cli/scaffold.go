@@ -63,7 +63,8 @@ func Scaffold(parentDir, name string, force bool, groveVersion string) (string, 
 		"modules/hello/module.go":     scaffoldHelloModule(),
 		"modules/hello/service.go":    scaffoldHelloService(),
 		"modules/hello/controller.go": scaffoldHelloController(),
-		"README.md":                   "# " + modName + "\n\nCreated with `grove new " + modName + "`.\n\nRun with `go run .`.\n",
+		"grove.arch.yaml":             scaffoldArchYAML(),
+		"README.md":                   scaffoldREADME(modName),
 	}
 	changes, err := writeFilesCollect(base, files)
 	if err != nil {
@@ -155,16 +156,26 @@ import (
 // middleware chain and the example hello module with a /healthz probe.
 
 func main() {
-	app := grove.New()
+	// MustNew fails fast on unreadable/invalid configuration instead of
+	// silently falling back to development defaults.
+	app := grove.MustNew()
 	app.Router.Use(middleware.DefaultChain(app.Logger)...)
 	app.Router.Use(grove.RequestScope(app))
 	// NestJS-style globals (the APP_GUARD / APP_INTERCEPTOR equivalent):
 	// app.UseGuards(grove.GuardFunc(requireAuth))
 	// app.UseInterceptors(grove.WrapData())
 
-	// v1 defaults: fail fast on duplicate providers, version APIs under
-	// /v1 while keeping probes unprefixed (NestJS setGlobalPrefix).
+	// Robust boot defaults: audit the module graph, then eagerly build
+	// every lazy singleton before the server accepts traffic. Wiring
+	// problems become startup failures, never first-request 500s.
+	app.ValidateOnStart()
+	app.WarmProvidersOnStart()
+
+	// v1 defaults: fail fast on duplicate providers and invalid exports,
+	// version APIs under /v1 while keeping probes unprefixed (NestJS
+	// setGlobalPrefix).
 	app.EnableStrictProviders()
+	app.EnableExportScoping()
 	// Opt into NestJS-style module encapsulation (default in v1):
 	// app.EnableModuleIsolation()
 	app.SetGlobalPrefix("/v1", "/healthz", "/openapi.json")
@@ -184,6 +195,38 @@ func main() {
 `, module)
 }
 
+// scaffoldArchYAML returns a starter architecture contract. Keeping
+// module imports explicit makes boundaries reviewable as the app grows.
+func scaffoldArchYAML() string {
+	return `# Architecture contract enforced by grove doctor and grove check.
+# Document which modules may import which as the app grows, for example:
+#
+# modules:
+#   hello:
+#     allow_imports: [shared]
+#
+# Import cycles are rejected by default.
+forbid_cycles: true
+`
+}
+
+// scaffoldREADME describes the generated layout and the maintainability
+// gate so new contributors know how to keep the project healthy.
+func scaffoldREADME(modName string) string {
+	return "# " + modName + "\n\n" +
+		"Created with `grove new " + modName + "`.\n\n" +
+		"## Layout\n\n" +
+		"- `main.go` — boot, middleware and module registration.\n" +
+		"- `modules/<name>/` — one package per feature (module, service, controller).\n" +
+		"- `grove.arch.yaml` — architecture contract checked by `grove doctor`.\n\n" +
+		"## Development\n\n" +
+		"```\n" +
+		"go mod tidy\n" +
+		"go run .\n" +
+		"grove check   # gofmt + vet + tests + architecture audit\n" +
+		"```\n"
+}
+
 // scaffoldHelloModule returns the example module wiring.
 func scaffoldHelloModule() string {
 	return `// Package hello is an example Grove module.
@@ -200,23 +243,16 @@ var Module = &grove.ModuleDef{
 	Providers: []grove.Provider{
 		grove.Provide0(di.Singleton, NewService),
 	},
-	Build: func(m *grove.ModuleContext) error {
-		ctrls, err := grove.Controllers(m, NewController, func(ctrl *Controller) grove.ControllerDef {
-			return grove.ControllerDef{
-				Prefix: "/hello",
-				Tags:   []string{"hello"},
-				Endpoints: []grove.Endpoint{
-					// Empty path mounts exactly at the prefix: GET /hello.
-					grove.GET("", ctrl.Greet, grove.WithSummary("Greet")),
-				},
-			}
-		})
-		if err != nil {
-			return err
+	Build: grove.Build(NewController, func(ctrl *Controller) grove.ControllerDef {
+		return grove.ControllerDef{
+			Prefix: "/hello",
+			Tags:   []string{"hello"},
+			Endpoints: []grove.Endpoint{
+				// Empty path mounts exactly at the prefix: GET /hello.
+				grove.GET("", ctrl.Greet, grove.WithSummary("Greet")),
+			},
 		}
-		m.Controllers(ctrls...)
-		return nil
-	},
+	}),
 }
 `
 }

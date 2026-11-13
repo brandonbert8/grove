@@ -219,8 +219,8 @@ func title(s string) string {
 }
 
 // genModuleFile renders module.go wiring service + controller in the
-// NestJS ModuleDef style: providers for DI, BuildControllers resolving
-// the controller with constructor injection.
+// NestJS ModuleDef style: providers for DI, grove.Build resolving the
+// controller with constructor injection.
 func genModuleFile(name string) string {
 	t := title(name)
 	return fmt.Sprintf(`// Package %[1]s implements the %[1]s module.
@@ -240,31 +240,24 @@ var Module = &grove.ModuleDef{
 		grove.Provide0(di.Singleton, New%[2]sService),
 		// grove:providers
 	},
-	Build: func(m *grove.ModuleContext) error {
-		ctrls, err := grove.Controllers(m, New%[2]sController, func(ctrl *%[2]sController) grove.ControllerDef {
-			return grove.ControllerDef{
-				Prefix: "/%[1]s",
-				Tags:   []string{"%[1]s"},
-				Endpoints: []grove.Endpoint{
-					// Empty paths mount exactly at the prefix: GET/POST /%[1]s.
-					// Request/response schemas derive from the DTO types.
-					grove.GET("", ctrl.List,
-						grove.WithSummary("List %[1]s"),
-						openapi.WithResponse[[]string](200, "items")),
-					grove.POST("", grove.HandleBody(ctrl.Create, 201),
-						grove.WithSummary("Create %[1]s"),
-						openapi.WithBody[CreateInput](),
-						openapi.WithResponse[map[string]string](201, "created item")),
-					// grove:endpoints
-				},
-			}
-		})
-		if err != nil {
-			return err
+	Build: grove.Build(New%[2]sController, func(ctrl *%[2]sController) grove.ControllerDef {
+		return grove.ControllerDef{
+			Prefix: "/%[1]s",
+			Tags:   []string{"%[1]s"},
+			Endpoints: []grove.Endpoint{
+				// Empty paths mount exactly at the prefix: GET/POST /%[1]s.
+				// Request/response schemas derive from the DTO types.
+				grove.GET("", ctrl.List,
+					grove.WithSummary("List %[1]s"),
+					openapi.WithResponse[[]string](200, "items")),
+				grove.POST("", grove.HandleBody(ctrl.Create, 201),
+					grove.WithSummary("Create %[1]s"),
+					openapi.WithBody[CreateInput](),
+					openapi.WithResponse[map[string]string](201, "created item")),
+				// grove:endpoints
+			},
 		}
-		m.Controllers(ctrls...)
-		return nil
-	},
+	}),
 }
 `, name, t)
 }
