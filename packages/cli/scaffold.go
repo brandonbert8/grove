@@ -95,10 +95,54 @@ func resolveBase(parentDir, name string) (base, modPath string, err error) {
 	default:
 		base, modPath = filepath.Join(parentDir, name), name
 	}
-	if modPath == "" || modPath == "." || modPath == "/" {
+	if modPath == "" || modPath == "." || modPath == "/" ||
+		filepath.VolumeName(modPath) != "" || hasParentRef(modPath) ||
+		isFilesystemRoot(base) {
 		return "", "", &UsageError{Msg: fmt.Sprintf("invalid project name %q", name)}
 	}
+	if !filepath.IsAbs(name) && !withinDir(parentDir, base) {
+		return "", "", &UsageError{Msg: fmt.Sprintf("project %q escapes the parent directory", name)}
+	}
 	return base, modPath, nil
+}
+
+// hasParentRef reports whether path contains a ".." element, which would
+// let a relative project name walk outside its parent (and a --force run
+// delete an unrelated directory).
+func hasParentRef(path string) bool {
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// isFilesystemRoot rejects destinations whose parent is themselves, such
+// as "/", `C:\`, or a UNC share root. Scaffolding into a root would make
+// --force remove far more than the project directory.
+func isFilesystemRoot(path string) bool {
+	clean := filepath.Clean(path)
+	return clean == "" || filepath.Dir(clean) == clean
+}
+
+// withinDir guarantees that child stays strictly below parent.
+func withinDir(parent, child string) bool {
+	parentAbs, err := filepath.Abs(parent)
+	if err != nil {
+		return false
+	}
+	childAbs, err := filepath.Abs(child)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(parentAbs, childAbs)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // writeFilesCollect writes files, reporting CREATE per new file and SKIP

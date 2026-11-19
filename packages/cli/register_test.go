@@ -92,6 +92,70 @@ func TestScaffoldShapes(t *testing.T) {
 	}
 }
 
+func TestResolveBaseRejectsUnsafeDestinations(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.VolumeName(parent) + string(filepath.Separator)
+	cases := []string{
+		"",
+		"   ",
+		".",
+		"..",
+		"../",
+		"..\\",
+		"a/../b",
+		"a/../../b",
+		"a\\..\\..\\b",
+		root,
+	}
+	for _, name := range cases {
+		if _, _, err := resolveBase(parent, name); err == nil {
+			t.Errorf("resolveBase(%q) succeeded, want usage error", name)
+		} else if _, ok := err.(*UsageError); !ok {
+			t.Errorf("resolveBase(%q) error = %T, want *UsageError", name, err)
+		}
+	}
+}
+
+func TestResolveBaseKeepsParentContainment(t *testing.T) {
+	parent := t.TempDir()
+	base, modPath, err := resolveBase(parent, "github.com/foo/bar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != filepath.Join(parent, "bar") || modPath != "github.com/foo/bar" {
+		t.Fatalf("base, modPath = %q, %q", base, modPath)
+	}
+	if !withinDir(parent, base) {
+		t.Fatalf("%q must stay inside %q", base, parent)
+	}
+
+	abs := filepath.Join(t.TempDir(), "absapp")
+	base, modPath, err = resolveBase("", abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != abs || modPath != "absapp" {
+		t.Fatalf("base, modPath = %q, %q", base, modPath)
+	}
+}
+
+func TestScaffoldRejectsParentEscapeBeforeTouchingDisk(t *testing.T) {
+	parent := t.TempDir()
+	sentinel := filepath.Join(parent, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := Scaffold(parent, "..", true, "v1.2.3"); err == nil {
+		t.Fatal("force with .. must be rejected")
+	} else if _, ok := err.(*UsageError); !ok {
+		t.Fatalf("error = %T, want *UsageError", err)
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("parent contents were touched: %v", err)
+	}
+}
+
 func TestGenerateModuleRegistersInMain(t *testing.T) {
 	base := scaffoldedProject(t, "demo")
 	res, err := Generate(base, "module", "billing")

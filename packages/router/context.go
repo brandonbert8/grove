@@ -67,6 +67,10 @@ type Context interface {
 	Request() *http.Request
 	// ResponseWriter returns the underlying writer.
 	ResponseWriter() http.ResponseWriter
+	// SetRequest replaces the request visible to subsequent helper calls.
+	// Guards and request-scope middleware use it to attach derived
+	// contexts without mutating a shared *http.Request in place.
+	SetRequest(*http.Request)
 
 	// Param returns the path parameter named name (e.g. "/users/{id}").
 	Param(name string) string

@@ -33,7 +33,7 @@ _Composition over magic · compile-time over reflection · clear boundaries from
 | `@Module()` | `ModuleDef` + `AsModule()` |
 | `exports: [Service, Module]` | `Exports` (providers) / `ExportModules` (re-export imports) |
 | `@Controller()` / `@Get()` | `XxxController` + `ControllerDef` + `grove.GET()` with `WithSummary()` options |
-| `@Injectable()` + constructor DI | `Provide` / `Provide0` + `grove.Inject[T]` / `grove.Wire(app, NewXxxController)` |
+| `@Injectable()` + constructor DI | `Provide` / `Provide0` + `grove.Inject[T]` / `grove.Wire(app, NewXxxController)`; `ProvideAs[I]` binds implementations to interfaces, `DependsOn`/`Dep[T]()` declares graph edges |
 | `@UseGuards()` / `APP_GUARD` | `UseGuard()` / per-controller `Middleware` / `app.UseGuards()` |
 | `@UseInterceptors()` / `APP_INTERCEPTOR` | `app.UseInterceptors()` + `grove.WrapData()` / `MapResponse()` |
 | `ValidationPipe` + `@Body()` / `@Query()` / `@Param()` | `grove.HandleBody(fn, 201)` / `pipes.HandleQuery` / `pipes.HandlePath` / `pipes.HandleBodyQuery` (decode + bind + strict-validate + dispatch). `pipes.Body[T]` / `BindQuery` / `BindHeader` / `BindPath` stay as the manual escape hatch |
@@ -162,6 +162,26 @@ app.MustRegister(users.AsModule())
 its route table, with no `nil, err` plumbing. When the route table needs
 the module context too (for example to resolve a guard), use
 `grove.BuildWith`, which passes `*grove.ModuleContext` to the definition.
+
+Bind interfaces explicitly and declare dependency edges so validation can
+fail before the first request:
+
+```go
+Providers: []grove.Provider{
+    grove.ProvideAs[UsersRepository](di.Singleton, NewPostgresUsers,
+        grove.Dep[*Database]()),
+    grove.ProvideAs[UsersService](di.Singleton, NewUsersService,
+        grove.Dep[UsersRepository]()),
+},
+```
+
+`App.Validate` checks declared edges for missing, invisible (isolated
+modules), lifetime-incompatible, and cyclic dependencies;
+`App.WarmProviders` builds them dependency-first. A `ModuleDef` is an
+immutable blueprint: dynamic providers and hooks attach per-App, and a
+failed `Register` rolls back its container bindings, staged controllers,
+scopes, owners, and lifecycle entries. Registering the same definition in
+two Apps is safe.
 
 Because `ModuleDef.Build` receives a `*ModuleContext`, `grove.Inject` /
 `grove.Wire` enforce visibility when the module is isolated. Legacy modules keep

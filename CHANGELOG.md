@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Interface-first DI: `grove.ProvideAs[I]`, `ProvideValueAs[I]`,
+  `Provide0As[I]`, and `ProvideRequestAs[I]` bind a concrete
+  implementation to an interface key, and `grovtest.OverrideAs[I]`
+  replaces it in tests. `grove.Inject[I]` / `di.ResolveAs[I]` resolve the
+  binding without reflection-based constructor scanning.
+- `Provider.DependsOn` plus `grove.Dep[T]()` declare dependency edges.
+  `App.Validate` now reports unknown, invisible (isolated modules),
+  request-scoped-from-singleton, and cyclic dependencies, and
+  `App.WarmProviders` builds in dependency-first order.
+- `di.Container.Begin` / `Commit` provide an all-or-nothing child
+  container. `ModuleDef` registration is transactional: providers, staged
+  controllers, owner/scope metadata, and lifecycle hooks roll back when a
+  provider, `BuildControllers`, `Build`, or controller mount fails.
+- `ModuleDef` is now a reusable immutable blueprint. Dynamic
+  `ModuleContext.Provide` calls and lifecycle hooks attach to per-App
+  runtime state, so one definition can be registered in several Apps
+  without leaking providers or hooks between them.
+- `router.Context` now exposes `SetRequest` directly; guards and
+  request-scope middleware no longer need capability type assertions.
+- `router.Wrap` returns a capability-preserving writer. Logging,
+  compression, response mapping, timeout, and metrics wrappers now keep
+  `Flush`, `Hijack`, `Push`, `ReadFrom`, and `Unwrap` working through the
+  chain.
+- Failed `OnStart` hooks now run the `OnStop` chain; failed module
+  startup runs `OnModuleDestroy` + `OnApplicationShutdown` instead of
+  leaving partially acquired resources open.
 - `di.Container.Warm` / `grove.App.WarmProviders` eagerly build lazy
   singletons and aggregate every failure, so a broken dependency graph
   fails during boot instead of on the first request. Enable automatic
@@ -60,6 +86,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `ModuleDef.Providers` and `ModuleDef.Hooks` are no longer mutated by
+  `Register`, `ModuleContext.Provide`, or `OnModuleInit` and friends;
+  per-App state lives in an internal runtime.
+- `App.Register` no longer leaves half-registered modules behind on
+  failure: newly added provider owners, scopes, lifecycle entries, routes,
+  docs, and container bindings are removed.
+- Middleware writer wrappers preserve connection capabilities instead of
+  silently dropping `http.Flusher`/`http.Hijacker`/`http.Pusher` support.
 - `openapi.Mount` caches the encoded document and rebuilds only when
   `App.Docs` or registered security schemes change, instead of rebuilding
   and marshalling the spec on every request (~14x faster mounted spec in
@@ -87,6 +121,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `grove new --force` refuses project names that resolve outside the
+  parent directory (`..`, `a/../b`) or to a filesystem root (`/`,
+  `C:\`), so a forced scaffold can no longer delete an unrelated tree.
 - The CI gofmt step now fails when files are unformatted (`gofmt -l`
   alone exits successfully).
 - `.env` parsing is split into a reader-based helper so it can be
