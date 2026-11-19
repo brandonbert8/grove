@@ -32,6 +32,20 @@ func Override[T any](instance T) TestOption {
 	}
 }
 
+// OverrideAs replaces the provider bound to interface (or concrete) type
+// I with a mock. It is Override with the binding key spelled explicitly,
+// so call sites read like the production ProvideAs:
+//
+//	grovtest.OverrideAs[users.Repository](mockRepo)
+func OverrideAs[I any](instance I) TestOption {
+	return func(o *testOptions) {
+		if o.overrides == nil {
+			o.overrides = map[string]any{}
+		}
+		o.overrides[di.KeyFor[I]()] = instance
+	}
+}
+
 // WithModules registers extra modules in the test app.
 func WithModules(mods ...grove.Module) TestOption {
 	return func(o *testOptions) { o.modules = append(o.modules, mods...) }

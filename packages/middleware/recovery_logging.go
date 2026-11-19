@@ -71,7 +71,7 @@ func Logging(log logger.Logger, skip ...func(r *http.Request) bool) router.Middl
 			// One allocation carries both the Context override and the
 			// status-capturing writer.
 			wrapped := &loggingContext{Context: c}
-			wrapped.statusRecorder.ResponseWriter = c.ResponseWriter()
+			wrapped.statusRecorder.Writer = router.Wrap(c.ResponseWriter())
 			wrapped.status = http.StatusOK
 			err := next(wrapped)
 			status := wrapped.status
@@ -106,17 +106,8 @@ type loggingContext struct {
 // ResponseWriter returns the recording writer.
 func (c *loggingContext) ResponseWriter() http.ResponseWriter { return &c.statusRecorder }
 
-// SetRequest forwards to the underlying context when it supports it,
-// falling back to in-place mutation (matching setRequest semantics).
-func (c *loggingContext) SetRequest(r *http.Request) {
-	if sr, ok := c.Context.(interface{ SetRequest(*http.Request) }); ok {
-		sr.SetRequest(r)
-		return
-	}
-	*c.Context.Request() = *r
-}
-
-// writerSwapContext overrides only the ResponseWriter.
+// writerSwapContext overrides only the ResponseWriter. SetRequest is
+// promoted from the embedded router.Context.
 type writerSwapContext struct {
 	router.Context
 	writer http.ResponseWriter
@@ -124,13 +115,3 @@ type writerSwapContext struct {
 
 // ResponseWriter returns the recording writer.
 func (c *writerSwapContext) ResponseWriter() http.ResponseWriter { return c.writer }
-
-// SetRequest forwards to the underlying context when it supports it,
-// falling back to in-place mutation (matching setRequest semantics).
-func (c *writerSwapContext) SetRequest(r *http.Request) {
-	if sr, ok := c.Context.(interface{ SetRequest(*http.Request) }); ok {
-		sr.SetRequest(r)
-		return
-	}
-	*c.Context.Request() = *r
-}

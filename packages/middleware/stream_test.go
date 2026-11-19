@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,12 @@ type hijackableWriter struct {
 func (w *hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	w.hijacked = true
 	return nil, nil, nil
+}
+
+func (w *hijackableWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func TestLoggingFlushPassthrough(t *testing.T) {
@@ -46,7 +53,7 @@ func TestLoggingFlushPassthrough(t *testing.T) {
 }
 
 func TestLoggingHijackPassthrough(t *testing.T) {
-	rec := &statusRecorder{ResponseWriter: &hijackableWriter{ResponseWriter: httptest.NewRecorder()}}
+	rec := &statusRecorder{Writer: router.Wrap(&hijackableWriter{ResponseWriter: httptest.NewRecorder()})}
 	h, ok := any(rec).(http.Hijacker)
 	if !ok {
 		t.Fatal("statusRecorder must implement http.Hijacker")
@@ -55,9 +62,44 @@ func TestLoggingHijackPassthrough(t *testing.T) {
 		t.Fatalf("hijack must delegate, got %v", err)
 	}
 
-	plain := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	plain := &statusRecorder{Writer: router.Wrap(httptest.NewRecorder())}
 	if _, _, err := any(plain).(http.Hijacker).Hijack(); err == nil {
 		t.Fatal("hijack without underlying support must error, not panic")
+	}
+}
+
+func TestTimeoutWriterPreservesCapabilities(t *testing.T) {
+	rec := httptest.NewRecorder()
+	base := &hijackableWriter{ResponseWriter: rec}
+	tw := &timeoutWriter{w: router.Wrap(base), h: make(http.Header)}
+
+	if _, _, err := tw.Hijack(); err != nil || !base.hijacked {
+		t.Fatalf("Hijack = %v, hijacked=%v", err, base.hijacked)
+	}
+	tw.WriteHeader(200)
+	_, _ = tw.Write([]byte("chunk"))
+	tw.Flush()
+	if !rec.Flushed {
+		t.Fatal("Flush did not reach the underlying writer")
+	}
+}
+
+func TestTimeoutWriterUnsupportedHijack(t *testing.T) {
+	tw := &timeoutWriter{w: router.Wrap(httptest.NewRecorder()), h: make(http.Header)}
+	if _, _, err := tw.Hijack(); !errors.Is(err, http.ErrNotSupported) {
+		t.Fatalf("Hijack error = %v, want ErrNotSupported", err)
+	}
+}
+
+func TestLoggingContextSetRequestPromotes(t *testing.T) {
+	base := router.NewContext(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/old", nil))
+	lc := &loggingContext{Context: base}
+	lc.statusRecorder.Writer = router.Wrap(httptest.NewRecorder())
+
+	req := httptest.NewRequest(http.MethodGet, "/new", nil)
+	lc.SetRequest(req)
+	if lc.Request() != req {
+		t.Fatal("SetRequest did not reach the embedded context")
 	}
 }
 

@@ -25,6 +25,20 @@ const (
 	RequestScoped
 )
 
+// String implements fmt.Stringer.
+func (l Lifetime) String() string {
+	switch l {
+	case Singleton:
+		return "singleton"
+	case Transient:
+		return "transient"
+	case RequestScoped:
+		return "request-scoped"
+	default:
+		return fmt.Sprintf("Lifetime(%d)", int(l))
+	}
+}
+
 // entry holds one registration.
 type entry struct {
 	lifetime Lifetime
@@ -114,6 +128,49 @@ func (c *Container) Replace(name string, instance any) {
 // ReplaceAs upserts instance under the default key for T.
 func ReplaceAs[T any](c *Container, instance T) {
 	c.Replace(keyFor[T](), instance)
+}
+
+// Begin starts a transactional child container. The child snapshots the
+// parent's current registrations (entries are copied, so building a
+// singleton in the child does not warm the parent) and accepts new
+// registrations plus replacements. Nothing reaches the parent until
+// Commit; dropping the child discards every change. Use it to make
+// module registration all-or-nothing.
+func (c *Container) Begin() *Container {
+	c.state.mu.Lock()
+	entries := make(map[string]*entry, len(c.state.entries))
+	for name, e := range c.state.entries {
+		cp := *e
+		entries[name] = &cp
+	}
+	c.state.mu.Unlock()
+	return &Container{state: &containerState{
+		entries:  entries,
+		inflight: make(map[string]*buildCall),
+	}}
+}
+
+// Commit merges txn into c, replacing entries with the same key. It is
+// the success half of Begin; calling it with nil or with c itself is a
+// no-op. Registration is startup-only, so Commit does not coordinate
+// with concurrent ServeHTTP.
+func (c *Container) Commit(txn *Container) {
+	if txn == nil || txn == c {
+		return
+	}
+	txn.state.mu.Lock()
+	entries := make(map[string]*entry, len(txn.state.entries))
+	for name, e := range txn.state.entries {
+		cp := *e
+		entries[name] = &cp
+	}
+	txn.state.mu.Unlock()
+
+	c.state.mu.Lock()
+	for name, e := range entries {
+		c.state.entries[name] = e
+	}
+	c.state.mu.Unlock()
 }
 
 // RegisterTransient stores a factory invoked on every Resolve of name.
@@ -209,6 +266,17 @@ func (c *Container) Has(name string) bool {
 	defer c.state.mu.Unlock()
 	_, ok := c.state.entries[name]
 	return ok
+}
+
+// Lifetime returns the registered lifetime for name.
+func (c *Container) Lifetime(name string) (Lifetime, bool) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	e, ok := c.state.entries[name]
+	if !ok {
+		return 0, false
+	}
+	return e.lifetime, true
 }
 
 // Resolve returns the dependency registered under name.
@@ -331,7 +399,14 @@ func (c *Container) MustResolve(name string) any {
 // Call it before serving traffic so a broken dependency graph surfaces
 // during boot instead of on the first request that happens to resolve
 // the provider (and instead of under concurrent first-request load).
-func (c *Container) Warm() error {
+func (c *Container) Warm() error { return c.WarmOrdered(nil) }
+
+// WarmOrdered is Warm with a preferred order: names in order are built
+// first (dependency-first ordering from declared provider metadata), then
+// every remaining lazy singleton in stable key order. Already-built
+// singletons are skipped; transient and request-scoped registrations are
+// ignored. Unknown names are ignored.
+func (c *Container) WarmOrdered(order []string) error {
 	c.state.mu.Lock()
 	names := make([]string, 0, len(c.state.entries))
 	for name, e := range c.state.entries {
@@ -344,8 +419,26 @@ func (c *Container) Warm() error {
 		return nil
 	}
 	sort.Strings(names)
-	errs := make([]error, 0, len(names))
+	available := make(map[string]bool, len(names))
 	for _, name := range names {
+		available[name] = true
+	}
+	seen := make(map[string]bool, len(names))
+	ordered := make([]string, 0, len(names))
+	for _, name := range order {
+		if available[name] && !seen[name] {
+			seen[name] = true
+			ordered = append(ordered, name)
+		}
+	}
+	for _, name := range names {
+		if !seen[name] {
+			seen[name] = true
+			ordered = append(ordered, name)
+		}
+	}
+	errs := make([]error, 0, len(ordered))
+	for _, name := range ordered {
 		if _, err := c.Resolve(name); err != nil {
 			errs = append(errs, err)
 		}

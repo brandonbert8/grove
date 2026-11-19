@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"compress/gzip"
+	"io"
 	"net/http"
 	"strings"
 
@@ -31,7 +32,7 @@ func Compress(level ...int) router.Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			cw := &compressWriter{ResponseWriter: w, w: gz}
+			cw := &compressWriter{Writer: router.Wrap(w), gz: gz}
 			w.Header().Set("Vary", varyValue(w.Header().Get("Vary")))
 			next.ServeHTTP(cw, r)
 			// Compress only successful bodies with content: 204/304/HEAD
@@ -68,8 +69,8 @@ func varyValue(v string) string {
 // compressible: 2xx with a body, non-stream content, no existing
 // encoding. Flush/Hijack pass through so SSE/websockets survive.
 type compressWriter struct {
-	http.ResponseWriter
-	w       *gzip.Writer
+	*router.Writer
+	gz      *gzip.Writer
 	status  int
 	wrote   bool
 	started bool
@@ -117,7 +118,7 @@ func (g *compressWriter) Write(b []byte) (int, error) {
 	if h.Get("Content-Encoding") != "gzip" {
 		return g.ResponseWriter.Write(b)
 	}
-	return g.w.Write(b)
+	return g.gz.Write(b)
 }
 
 // Wrote reports commit state for Recovery checks.
@@ -125,12 +126,16 @@ func (g *compressWriter) Wrote() bool { return g.started }
 
 func (g *compressWriter) Flush() {
 	g.ensureStarted()
-	if f, ok := g.ResponseWriter.(http.Flusher); ok {
-		if g.gzUsed && g.w != nil {
-			_ = g.w.Flush()
-		}
-		f.Flush()
+	if g.gzUsed && g.gz != nil {
+		_ = g.gz.Flush()
 	}
+	g.Writer.Flush()
+}
+
+// ReadFrom copies through Write so a ReaderFrom fast path cannot bypass
+// gzip. Hijack/Push/Unwrap are promoted from router.Writer.
+func (g *compressWriter) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{g}, r)
 }
 
 func (g *compressWriter) finish() {

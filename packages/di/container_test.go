@@ -47,6 +47,73 @@ func TestTransientInvokesFactoryEachTime(t *testing.T) {
 	}
 }
 
+func TestBeginCommitIsTransactional(t *testing.T) {
+	c := New()
+	c.MustRegisterSingleton("base", 1)
+
+	txn := c.Begin()
+	if err := txn.RegisterSingleton("new", 2); err != nil {
+		t.Fatal(err)
+	}
+	if c.Has("new") {
+		t.Fatal("parent saw a registration before Commit")
+	}
+	if !txn.Has("new") {
+		t.Fatal("transaction missing its own registration")
+	}
+
+	c.Commit(txn)
+	got, err := c.Resolve("new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 2 {
+		t.Fatalf("resolved %v, want 2", got)
+	}
+}
+
+func TestBeginDiscardLeavesParentUnchanged(t *testing.T) {
+	c := New()
+	c.MustRegisterSingleton("base", 1)
+
+	txn := c.Begin()
+	txn.Replace("base", 2)
+	if err := txn.RegisterSingleton("new", 3); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Resolve("base"); got != 1 {
+		t.Fatalf("parent base = %v, want 1", got)
+	}
+	if c.Has("new") {
+		t.Fatal("discarded transaction leaked a registration")
+	}
+}
+
+func TestBeginResolutionDoesNotWarmParent(t *testing.T) {
+	c := New()
+	builds := 0
+	if err := c.RegisterSingletonFactory("lazy", func(*Container) (any, error) {
+		builds++
+		return "value", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	txn := c.Begin()
+	if _, err := txn.Resolve("lazy"); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 1 {
+		t.Fatalf("builds = %d, want 1", builds)
+	}
+	if _, err := c.Resolve("lazy"); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 2 {
+		t.Fatalf("parent reused the transaction's cache: builds = %d, want 2", builds)
+	}
+}
+
 func TestConstructorInjection(t *testing.T) {
 	c := New()
 	type db struct{ dsn string }

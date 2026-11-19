@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"net/http"
 	"strings"
 
 	grove "github.com/brandonbert8/grove/packages/core"
@@ -33,11 +32,7 @@ func AuthGuard(svc *Service) router.Middleware {
 		// Attach claims without mutating a shared *http.Request in
 		// place (data race when middlewares retain the pointer).
 		req := c.Request().WithContext(context.WithValue(c.Request().Context(), ctxKey{}, claims))
-		if sr, ok := c.(interface{ SetRequest(*http.Request) }); ok {
-			sr.SetRequest(req)
-		} else {
-			*c.Request() = *req
-		}
+		c.SetRequest(req)
 		return nil
 	}))
 }

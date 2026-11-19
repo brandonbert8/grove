@@ -52,6 +52,41 @@ func TestWarmBuildsLazySingletonsOnce(t *testing.T) {
 	}
 }
 
+func TestWarmOrderedResolvesPreferredOrderFirst(t *testing.T) {
+	c := New()
+	var order []string
+	register := func(name string) {
+		if err := c.RegisterSingletonFactory(name, func(*Container) (any, error) {
+			order = append(order, name)
+			return name, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("b")
+	register("a")
+	register("c")
+
+	if err := c.WarmOrdered([]string{"a", "b", "unknown"}); err != nil {
+		t.Fatalf("WarmOrdered() = %v", err)
+	}
+	want := []string{"a", "b", "c"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+}
+
+func TestLifetimeReportsRegistration(t *testing.T) {
+	c := New()
+	c.MustRegisterSingleton("singleton", 1)
+	if got, ok := c.Lifetime("singleton"); !ok || got != Singleton {
+		t.Fatalf("Lifetime(singleton) = %v, %v; want Singleton, true", got, ok)
+	}
+	if _, ok := c.Lifetime("missing"); ok {
+		t.Fatal("Lifetime(missing) reported ok")
+	}
+}
+
 func TestWarmAggregatesFailures(t *testing.T) {
 	c := New()
 	goodBuilt := false

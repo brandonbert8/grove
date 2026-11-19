@@ -345,6 +345,19 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.Hijack()
 }
 
+// Push implements http.Pusher when the underlying writer does.
+func (w *statusWriter) Push(target string, opts *http.PushOptions) error {
+	if p, ok := w.ResponseWriter.(http.Pusher); ok {
+		return p.Push(target, opts)
+	}
+	return http.ErrNotSupported
+}
+
+// ReadFrom copies through Write so the status recorder stays accurate.
+func (w *statusWriter) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{w}, r)
+}
+
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
@@ -354,11 +367,3 @@ type writerContext struct {
 }
 
 func (c *writerContext) ResponseWriter() http.ResponseWriter { return c.writer }
-
-func (c *writerContext) SetRequest(r *http.Request) {
-	if sr, ok := c.Context.(interface{ SetRequest(*http.Request) }); ok {
-		sr.SetRequest(r)
-		return
-	}
-	*c.Context.Request() = *r
-}

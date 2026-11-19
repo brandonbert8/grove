@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"sync"
@@ -33,9 +36,9 @@ func Timeout(d time.Duration) router.Middleware {
 		return func(c router.Context) error {
 			ctx, cancel := context.WithTimeout(c.Request().Context(), d)
 			defer cancel()
-			setRequest(c, c.Request().WithContext(ctx))
+			c.SetRequest(c.Request().WithContext(ctx))
 
-			tw := &timeoutWriter{w: c.ResponseWriter(), h: make(http.Header)}
+			tw := &timeoutWriter{w: router.Wrap(c.ResponseWriter()), h: make(http.Header)}
 			wc := &writerSwapContext{Context: c, writer: tw}
 			done := make(chan error, 1)
 			go func() {
@@ -94,7 +97,7 @@ func (p panicWithStack) Stack() string { return p.stack }
 // the timeout response nor race the test/server reader.
 type timeoutWriter struct {
 	mu      sync.Mutex
-	w       http.ResponseWriter
+	w       *router.Writer
 	h       http.Header
 	wrote   bool
 	expire_ bool
@@ -152,12 +155,47 @@ func (t *timeoutWriter) didWrite() bool {
 // Wrote reports whether bytes were committed (for Recovery checks).
 func (t *timeoutWriter) Wrote() bool { return t.didWrite() }
 
-// setRequest swaps the request on contexts supporting it, falling back
-// to in-place mutation for foreign Context implementations.
-func setRequest(c router.Context, r *http.Request) {
-	if sr, ok := c.(interface{ SetRequest(*http.Request) }); ok {
-		sr.SetRequest(r)
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (t *timeoutWriter) Unwrap() http.ResponseWriter { return t.w }
+
+// Flush commits buffered headers, then forwards to the underlying
+// writer. After expiry late flushes are ignored.
+func (t *timeoutWriter) Flush() {
+	t.mu.Lock()
+	if t.expire_ {
+		t.mu.Unlock()
 		return
 	}
-	*c.Request() = *r
+	if !t.wrote {
+		t.copyHeadersLocked()
+		t.w.WriteHeader(http.StatusOK)
+		t.wrote = true
+	}
+	t.mu.Unlock()
+	t.w.Flush()
+}
+
+// Hijack implements http.Hijacker behind the same expiry guard.
+func (t *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.expire_ {
+		return nil, nil, http.ErrNotSupported
+	}
+	return t.w.Hijack()
+}
+
+// Push implements http.Pusher behind the same expiry guard.
+func (t *timeoutWriter) Push(target string, opts *http.PushOptions) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.expire_ {
+		return http.ErrNotSupported
+	}
+	return t.w.Push(target, opts)
+}
+
+// ReadFrom copies through Write so buffering/expiry semantics apply.
+func (t *timeoutWriter) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{t}, r)
 }

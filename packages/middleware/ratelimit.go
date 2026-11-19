@@ -100,7 +100,9 @@ type ipLimiter struct {
 
 // take consumes one token, returning how long to wait when empty.
 // Unknown clients past the bucket cap pass untracked (fail-open)
-// instead of growing memory under rotating-IP floods.
+// instead of growing memory under rotating-IP floods. Before failing
+// open the limiter sweeps idle buckets so expired clients do not hold
+// slots forever.
 func (l *ipLimiter) take(key string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -108,14 +110,16 @@ func (l *ipLimiter) take(key string) time.Duration {
 	b, ok := l.clients[key]
 	if !ok {
 		if len(l.clients) >= l.maxClients {
-			return 0
+			l.sweepLocked(now)
+			if len(l.clients) >= l.maxClients {
+				return 0
+			}
 		}
 		b = &bucket{tokens: l.burst, last: now}
 		l.clients[key] = b
 		// Sweep idle buckets at most once a minute: without throttling,
 		// every new IP under a rotating-IP flood pays O(n).
-		if len(l.clients) > 1024 && now.Sub(l.lastSweep) > time.Minute {
-			l.lastSweep = now
+		if len(l.clients) > 1024 {
 			l.sweepLocked(now)
 		}
 	}
@@ -132,8 +136,14 @@ func (l *ipLimiter) take(key string) time.Duration {
 	return time.Duration(deficit / l.rps * float64(time.Second))
 }
 
-// sweepLocked drops buckets idle over a minute. Callers hold l.mu.
+// sweepLocked drops buckets idle over a minute. It runs at most once a
+// minute so rotating-IP floods cannot turn every request into an O(n)
+// scan. Callers hold l.mu.
 func (l *ipLimiter) sweepLocked(now time.Time) {
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) < time.Minute {
+		return
+	}
+	l.lastSweep = now
 	for k, b := range l.clients {
 		if now.Sub(b.last) > time.Minute {
 			delete(l.clients, k)

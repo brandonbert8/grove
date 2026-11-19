@@ -1,9 +1,6 @@
 package middleware
 
 import (
-	"bufio"
-	"errors"
-	"net"
 	"net/http"
 
 	"github.com/brandonbert8/grove/packages/logger"
@@ -39,9 +36,10 @@ func ProductionChain(log logger.Logger) []router.Middleware {
 	return append(DefaultChain(log), Compress())
 }
 
-// statusRecorder captures the status code for logging.
+// statusRecorder captures the status code for logging. router.Writer
+// preserves Flush/Hijack/Push/Unwrap/ReadFrom through the wrapper.
 type statusRecorder struct {
-	http.ResponseWriter
+	*router.Writer
 	status int
 	wrote  bool
 }
@@ -64,23 +62,11 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 // Wrote reports whether headers were committed.
 func (r *statusRecorder) Wrote() bool { return r.wrote }
 
-// Flush implements http.Flusher so SSE and streaming handlers keep
-// working behind Logging: the implicit 200 is committed first, then
-// the flush is forwarded.
+// Flush commits the implicit 200 before forwarding so SSE and streaming
+// handlers keep working behind Logging.
 func (r *statusRecorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		if !r.wrote {
-			r.WriteHeader(http.StatusOK)
-		}
-		f.Flush()
+	if !r.wrote {
+		r.WriteHeader(http.StatusOK)
 	}
-}
-
-// Hijack implements http.Hijacker so websockets keep working behind
-// Logging, forwarding to the underlying writer.
-func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if h, ok := r.ResponseWriter.(http.Hijacker); ok {
-		return h.Hijack()
-	}
-	return nil, nil, errors.New("middleware: underlying writer does not support hijacking")
+	r.Writer.Flush()
 }
