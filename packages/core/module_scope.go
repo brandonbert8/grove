@@ -22,10 +22,41 @@ type ModuleContext struct {
 	// Module is the definition being built.
 	Module *ModuleDef
 
-	isolated  bool
-	own       map[string]bool
-	imports   []*ModuleContext
-	reexports []*ModuleContext
+	runtime          *moduleRuntime
+	isolated         bool
+	stageControllers bool
+	own              map[string]bool
+	imports          []*ModuleContext
+	reexports        []*ModuleContext
+}
+
+// ensureRuntime returns this module's per-App state, creating it lazily
+// for manually constructed ModuleContexts. It never mutates ModuleDef.
+func (m *ModuleContext) ensureRuntime() *moduleRuntime {
+	if m == nil {
+		return nil
+	}
+	if m.runtime == nil {
+		if m.Module == nil {
+			return nil
+		}
+		m.runtime = &moduleRuntime{
+			def:       m.Module,
+			name:      m.Module.displayName(),
+			providers: append([]Provider(nil), m.Module.Providers...),
+			hooks:     cloneModuleHooks(m.Module.Hooks),
+		}
+	}
+	return m.runtime
+}
+
+// hooksRef returns the runtime hook set. Hooks attached during Build
+// live on the App's runtime, never on the shared ModuleDef.
+func (m *ModuleContext) hooksRef() *ModuleHooks {
+	if rt := m.ensureRuntime(); rt != nil {
+		return &rt.hooks
+	}
+	return nil
 }
 
 // Isolated reports whether this module enforces provider visibility.
@@ -62,6 +93,35 @@ func (m *ModuleContext) Resolve(name string) (any, error) {
 		return nil, fmt.Errorf("grove: module %q cannot resolve provider %q owned by module %q: not exported (add it to Exports or import that module)", m.Module.displayName(), name, owner)
 	}
 	return m.App.Container.Resolve(name)
+}
+
+// Visible reports whether name is resolvable from this module without
+// building it. It mirrors Resolve's visibility rules and is used by
+// App.Validate to catch wiring errors before requests.
+func (m *ModuleContext) Visible(name string) bool {
+	if m == nil || m.App == nil {
+		return false
+	}
+	if !m.isolated {
+		return true
+	}
+	if m.own[name] {
+		return true
+	}
+	for _, imp := range m.imports {
+		if imp.exported(name) {
+			return true
+		}
+	}
+	for _, g := range m.App.globalScopes {
+		if g != m && g.exported(name) {
+			return true
+		}
+	}
+	if _, ok := m.App.providerOwners[name]; ok {
+		return false
+	}
+	return true
 }
 
 // exported reports whether name is visible to importers. Isolated
@@ -102,7 +162,9 @@ func (m *ModuleContext) Provide(p Provider) error {
 		m.own = make(map[string]bool)
 	}
 	m.own[p.Name] = true
-	m.Module.Providers = append(m.Module.Providers, p)
+	if rt := m.ensureRuntime(); rt != nil {
+		rt.providers = append(rt.providers, p)
+	}
 	return nil
 }
 
@@ -112,6 +174,14 @@ func (m *ModuleContext) Controller(c ControllerDef) {
 	if m == nil || m.App == nil || m.Module == nil {
 		return
 	}
+	if m.stageControllers {
+		if rt := m.ensureRuntime(); rt != nil {
+			rt.controllers = append(rt.controllers, c)
+		}
+		return
+	}
+	// Manually constructed contexts (tests, tooling) keep the historical
+	// immediate mount behavior.
 	m.App.mountControllerFor(m.Module.displayName(), c)
 }
 

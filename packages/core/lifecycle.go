@@ -64,6 +64,9 @@ func (a *App) RunWith(o ServerOptions) error {
 	defer cancel()
 	for i, fn := range a.starts {
 		if err := fn(startCtx); err != nil {
+			// Hooks before i may already hold resources: release them
+			// with the same best-effort OnStop chain used by shutdown.
+			a.cleanupStarts(timeout)
 			return fmt.Errorf("grove: start hook %d failed: %w", i, err)
 		}
 	}
@@ -185,18 +188,23 @@ func (a *App) stopModules(timeout time.Duration) error {
 	return err
 }
 
-// cleanupModules releases resources after a failed module startup. All
-// app OnStart hooks already succeeded, so their OnStop counterparts run
-// too; destroy hooks must tolerate a partially initialized module.
+// cleanupStarts releases resources after a failed app OnStart hook.
+// Hooks already run may have acquired resources, so the full OnStop
+// chain runs in reverse; hooks should tolerate never-started state.
+func (a *App) cleanupStarts(timeout time.Duration) {
+	stopCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	a.stop(stopCtx)
+}
+
+// cleanupModules releases resources after a failed module startup. It
+// mirrors shutdown (destroy + shutdown + app OnStop) so partially
+// initialized modules get the same reverse-order cleanup; hooks must
+// tolerate a partially initialized module.
 func (a *App) cleanupModules(timeout time.Duration) {
-	destroyCtx, cancel := context.WithTimeout(context.Background(), timeout)
-	if err := a.destroyModules(destroyCtx); err != nil {
+	if err := a.stopModules(timeout); err != nil {
 		a.Logger.Error("module cleanup failed", "error", err.Error())
 	}
-	cancel()
-	stopCtx, cancel := context.WithTimeout(context.Background(), timeout)
-	a.stop(stopCtx)
-	cancel()
 }
 
 // stop runs OnStop hooks in reverse order, best-effort: every hook runs

@@ -1,8 +1,6 @@
 package grove
 
 import (
-	"net/http"
-
 	"github.com/brandonbert8/grove/packages/di"
 	"github.com/brandonbert8/grove/packages/router"
 )
@@ -21,9 +19,7 @@ func RequestScope(app *App) router.Middleware {
 		return func(c router.Context) error {
 			scope := app.Container.Scope(c.Request().Context())
 			r := c.Request().WithContext(di.WithScope(c.Request().Context(), scope))
-			if s, ok := c.(interface{ SetRequest(*http.Request) }); ok {
-				s.SetRequest(r)
-			}
+			c.SetRequest(r)
 			defer func() { _ = scope.Close() }()
 			return next(c)
 		}
@@ -62,8 +58,6 @@ func ScopeOf(c router.Context, app *App) *di.Scope {
 		return s
 	}
 	s := app.Container.Scope(c.Request().Context())
-	if setter, ok := c.(interface{ SetRequest(*http.Request) }); ok {
-		setter.SetRequest(c.Request().WithContext(di.WithScope(c.Request().Context(), s)))
-	}
+	c.SetRequest(c.Request().WithContext(di.WithScope(c.Request().Context(), s)))
 	return s
 }

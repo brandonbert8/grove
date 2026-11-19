@@ -37,6 +37,12 @@ type App struct {
 	// modules pulled in through Imports (depth-first registration order).
 	// App.ModuleGraph and App.Validate read it.
 	moduleDefs []*ModuleDef
+	// moduleRuntimes holds the per-App mutable state for each built
+	// definition (dynamic providers and lifecycle hooks). ModuleDef
+	// itself is never mutated, so one definition can be reused across
+	// Apps and tests safely.
+	moduleRuntimes []*moduleRuntime
+	runtimeByDef   map[*ModuleDef]*moduleRuntime
 	// lifecycle holds module-scoped hooks in depth-first registration
 	// order. Imports run before importers; shutdown reverses the list.
 	lifecycle []moduleLifecycle
@@ -235,6 +241,38 @@ func (a *App) isExcluded(path string) bool {
 // mountController registers one ControllerDef honoring the global prefix
 // and the active exception filters.
 func (a *App) mountController(c ControllerDef) { a.mountControllerFor("", c) }
+
+// mountControllers mounts a module's staged controller table and turns
+// router-registration panics (invalid pattern, strict duplicate, nil
+// handler) into a normal error. Route/docs/controller metadata already
+// recorded for the module is rolled back; the underlying router is
+// append-only, so callers must still treat a failed mount as fatal.
+func (a *App) mountControllers(module string, defs []ControllerDef) (err error) {
+	if len(defs) == 0 {
+		return nil
+	}
+	routesLen := len(a.routes)
+	docsLen := len(a.docs)
+	docsVersion := a.docsVersion
+	ctrlLen := len(a.moduleControllers[module])
+	defer func() {
+		if r := recover(); r != nil {
+			a.routes = a.routes[:routesLen]
+			a.docs = a.docs[:docsLen]
+			a.docsVersion = docsVersion
+			if ctrlLen == 0 {
+				delete(a.moduleControllers, module)
+			} else {
+				a.moduleControllers[module] = a.moduleControllers[module][:ctrlLen]
+			}
+			err = fmt.Errorf("grove: module %q controllers: %v", module, r)
+		}
+	}()
+	for _, c := range defs {
+		a.mountControllerFor(module, c)
+	}
+	return nil
+}
 
 // mountControllerFor is mountController with module ownership recorded
 // for graph and diagnostics.
@@ -454,7 +492,12 @@ func (a *App) VerifyExports() error {
 // Prefer WarmProvidersOnStart (or WithProviderWarmup) in production so
 // this happens automatically before the server accepts traffic.
 func (a *App) WarmProviders() error {
-	if err := a.Container.Warm(); err != nil {
+	names, deps := a.providerGraph()
+	order, cycle := topoProviders(names, deps)
+	if len(cycle) > 0 {
+		return fmt.Errorf("grove: provider warmup failed: dependency cycle %s", strings.Join(cycle, " -> "))
+	}
+	if err := a.Container.WarmOrdered(order); err != nil {
 		return fmt.Errorf("grove: provider warmup failed: %w", err)
 	}
 	return nil

@@ -84,7 +84,7 @@ func (a *App) moduleInfo(m *ModuleDef) ModuleInfo {
 		Global:    m.Global,
 		Isolated:  m.Isolated || a.moduleIsolation,
 		Exports:   append([]string(nil), m.Exports...),
-		Providers: make([]ProviderInfo, 0, len(m.Providers)),
+		Providers: make([]ProviderInfo, 0, len(a.providersFor(m))),
 	}
 	for _, imp := range m.Imports {
 		if imp != nil {
@@ -96,7 +96,7 @@ func (a *App) moduleInfo(m *ModuleDef) ModuleInfo {
 			info.ExportModules = append(info.ExportModules, re.displayName())
 		}
 	}
-	for _, p := range m.Providers {
+	for _, p := range a.providersFor(m) {
 		info.Providers = append(info.Providers, ProviderInfo{Name: p.Name, Lifetime: lifetimeName(p.Lifetime)})
 	}
 	if controllers, ok := a.moduleControllers[info.Name]; ok {

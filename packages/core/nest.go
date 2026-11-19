@@ -21,6 +21,10 @@ type Provider struct {
 	Name string
 	// Lifetime is di.Singleton, di.Transient, or di.RequestScoped.
 	Lifetime di.Lifetime
+	// DependsOn lists the container keys this provider resolves. It is
+	// optional metadata: App.Validate checks that every dependency exists
+	// and is visible, and WarmProviders uses it for deterministic order.
+	DependsOn []string
 	// Build constructs the value. For singletons it runs once and the
 	// result is cached by the container.
 	Build func(c *di.Container) (any, error)
@@ -29,11 +33,45 @@ type Provider struct {
 	BuildScoped func(c *di.Container, ctx context.Context) (any, error)
 }
 
+// Dep returns the container key for T, for Provider.DependsOn:
+//
+//	grove.Provide(di.Singleton, NewUsersService, grove.Dep[*Database]())
+func Dep[T any]() string { return di.KeyFor[T]() }
+
+// cloneDeps copies non-empty dependency keys. It keeps Provider values
+// immutable from the caller's slice.
+func cloneDeps(deps []string) []string {
+	if len(deps) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(deps))
+	for _, d := range deps {
+		if d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // Provide builds a Provider for type T using a constructor function.
-func Provide[T any](lifetime di.Lifetime, build func(c *di.Container) (T, error)) Provider {
+// Optional deps declare the container keys the constructor resolves,
+// enabling App.Validate graph checks and deterministic warmup.
+func Provide[T any](lifetime di.Lifetime, build func(c *di.Container) (T, error), deps ...string) Provider {
+	return ProvideAs[T](lifetime, build, deps...)
+}
+
+// ProvideAs builds a Provider under the key for interface (or concrete)
+// type I. It is the interface-to-implementation binding:
+//
+//	grove.ProvideAs[UserRepository](di.Singleton, NewPostgresUsers)
+//
+// Resolve it with grove.Inject[UserRepository](app): the concrete value
+// must implement I, or resolution fails with a typed error.
+func ProvideAs[I any](lifetime di.Lifetime, build func(c *di.Container) (I, error), deps ...string) Provider {
 	return Provider{
-		Name:     di.KeyFor[T](),
-		Lifetime: lifetime,
+		Name:      di.KeyFor[I](),
+		Lifetime:  lifetime,
+		DependsOn: cloneDeps(deps),
 		Build: func(c *di.Container) (any, error) {
 			v, err := build(c)
 			if err != nil {
@@ -51,23 +89,31 @@ func Provide[T any](lifetime di.Lifetime, build func(c *di.Container) (T, error)
 //	grove.ProvideNamed("readDB", di.Singleton, func(c *di.Container) (any, error) {
 //	    return sql.Open("postgres", c.MustResolve("readDSN").(string)), nil
 //	})
-func ProvideNamed(name string, lifetime di.Lifetime, build func(c *di.Container) (any, error)) Provider {
+func ProvideNamed(name string, lifetime di.Lifetime, build func(c *di.Container) (any, error), deps ...string) Provider {
 	if name == "" {
 		panic("grove: ProvideNamed requires a non-empty name")
 	}
 	return Provider{
-		Name:     name,
-		Lifetime: lifetime,
-		Build:    build,
+		Name:      name,
+		Lifetime:  lifetime,
+		DependsOn: cloneDeps(deps),
+		Build:     build,
 	}
 }
 
 // ProvideValue builds a singleton Provider for an existing value.
-func ProvideValue[T any](value T) Provider {
+func ProvideValue[T any](value T, deps ...string) Provider {
+	return ProvideValueAs[T](value, deps...)
+}
+
+// ProvideValueAs builds a singleton Provider for an existing value under
+// the key for interface (or concrete) type I.
+func ProvideValueAs[I any](value I, deps ...string) Provider {
 	return Provider{
-		Name:     di.KeyFor[T](),
-		Lifetime: di.Singleton,
-		Build:    func(c *di.Container) (any, error) { return value, nil },
+		Name:      di.KeyFor[I](),
+		Lifetime:  di.Singleton,
+		DependsOn: cloneDeps(deps),
+		Build:     func(c *di.Container) (any, error) { return value, nil },
 	}
 }
 
@@ -75,18 +121,26 @@ func ProvideValue[T any](value T) Provider {
 // case for services without dependencies:
 //
 //	grove.Provide0(di.Singleton, NewUsersService)
-func Provide0[T any](lifetime di.Lifetime, build func() T) Provider {
+func Provide0[T any](lifetime di.Lifetime, build func() T, deps ...string) Provider {
 	return Provide(lifetime, func(*di.Container) (T, error) {
 		return build(), nil
-	})
+	}, deps...)
+}
+
+// Provide0As builds a zero-argument Provider under the key for interface
+// (or concrete) type I.
+func Provide0As[I any](lifetime di.Lifetime, build func() I, deps ...string) Provider {
+	return ProvideAs[I](lifetime, func(*di.Container) (I, error) {
+		return build(), nil
+	}, deps...)
 }
 
 // Provide0Named builds a Provider from a zero-argument constructor under
 // an explicit name (see ProvideNamed).
-func Provide0Named(name string, lifetime di.Lifetime, build func() any) Provider {
+func Provide0Named(name string, lifetime di.Lifetime, build func() any, deps ...string) Provider {
 	return ProvideNamed(name, lifetime, func(*di.Container) (any, error) {
 		return build(), nil
-	})
+	}, deps...)
 }
 
 // ProvideRequest builds a request-scoped Provider for type T (NestJS
@@ -99,10 +153,17 @@ func Provide0Named(name string, lifetime di.Lifetime, build func() any) Provider
 //	})
 //
 // Values must not retain the context, request, or writer.
-func ProvideRequest[T any](build func(c *di.Container, ctx context.Context) (T, error)) Provider {
+func ProvideRequest[T any](build func(c *di.Container, ctx context.Context) (T, error), deps ...string) Provider {
+	return ProvideRequestAs[T](build, deps...)
+}
+
+// ProvideRequestAs builds a request-scoped Provider under the key for
+// interface (or concrete) type I.
+func ProvideRequestAs[I any](build func(c *di.Container, ctx context.Context) (I, error), deps ...string) Provider {
 	return Provider{
-		Name:     di.KeyFor[T](),
-		Lifetime: di.RequestScoped,
+		Name:      di.KeyFor[I](),
+		Lifetime:  di.RequestScoped,
+		DependsOn: cloneDeps(deps),
 		BuildScoped: func(c *di.Container, ctx context.Context) (any, error) {
 			v, err := build(c, ctx)
 			if err != nil {
@@ -115,13 +176,14 @@ func ProvideRequest[T any](build func(c *di.Container, ctx context.Context) (T, 
 
 // ProvideRequestNamed builds a request-scoped Provider under an explicit
 // name (see ProvideNamed).
-func ProvideRequestNamed(name string, build func(c *di.Container, ctx context.Context) (any, error)) Provider {
+func ProvideRequestNamed(name string, build func(c *di.Container, ctx context.Context) (any, error), deps ...string) Provider {
 	if name == "" {
 		panic("grove: ProvideRequestNamed requires a non-empty name")
 	}
 	return Provider{
 		Name:        name,
 		Lifetime:    di.RequestScoped,
+		DependsOn:   cloneDeps(deps),
 		BuildScoped: build,
 	}
 }
@@ -167,6 +229,10 @@ type Endpoint struct {
 	// ResponseSchemas optionally carries per-status response JSON Schemas
 	// (use openapi.WithResponse[DTO](code, desc)).
 	ResponseSchemas map[int]any
+	// Schemas carries reusable component schemas referenced by
+	// BodySchema/ResponseSchemas ($ref targets). openapi.WithBody and
+	// openapi.WithResponse fill it automatically.
+	Schemas map[string]any
 }
 
 // QueryDef declares one query parameter for docs (the @ApiQuery
@@ -264,6 +330,11 @@ func (c ControllerDef) register(r router.Router) {
 // ModuleDef is Grove's NestJS-style module: imports for ordering,
 // providers for DI, controllers for routes.
 //
+// A ModuleDef is a reusable blueprint. Register snapshots it into
+// per-App runtime state and never mutates it, so one definition can be
+// registered in several Apps (tests, multiple servers) without leaking
+// dynamic providers or lifecycle hooks between them.
+//
 // Because Go has no decorators, a module is a plain struct. Convert it
 // with AsModule and register it like any other Module:
 //
@@ -327,9 +398,9 @@ type ModuleDef struct {
 	// registered. It receives the module-scoped context, so grove.Inject
 	// and grove.Wire honor Exports/Imports when the module is isolated.
 	Build func(m *ModuleContext) error
-	// Hooks runs module-scoped lifecycle callbacks. Build may append
-	// more through ModuleContext.OnModuleInit and friends; all hooks are
-	// snapshotted when the module finishes registering.
+	// Hooks runs module-scoped lifecycle callbacks declared up front.
+	// Build may add more through ModuleContext.OnModuleInit and friends;
+	// those additions live on the App's runtime, not on this ModuleDef.
 	Hooks ModuleHooks
 }
 
@@ -422,13 +493,20 @@ func (m *ModuleDef) Register(app *App) error {
 	if app.moduleScopes == nil {
 		app.moduleScopes = make(map[*ModuleDef]*ModuleContext)
 	}
-	isolated := m.Isolated || app.moduleIsolation
-	scope := &ModuleContext{
-		App:      app,
-		Module:   m,
-		isolated: isolated,
-		own:      make(map[string]bool),
+	if app.runtimeByDef == nil {
+		app.runtimeByDef = make(map[*ModuleDef]*moduleRuntime)
 	}
+	isolated := m.Isolated || app.moduleIsolation
+	rt := newModuleRuntime(m, isolated)
+	scope := &ModuleContext{
+		App:              app,
+		Module:           m,
+		runtime:          rt,
+		isolated:         isolated,
+		stageControllers: true,
+		own:              make(map[string]bool),
+	}
+	rt.scope = scope
 	for _, imp := range m.Imports {
 		if s := app.moduleScopes[imp]; s != nil {
 			scope.imports = append(scope.imports, s)
@@ -479,33 +557,66 @@ func (m *ModuleDef) Register(app *App) error {
 		}
 	}()
 
-	for _, p := range m.Providers {
+	// Registration is transactional: a child container buffers new
+	// bindings, controllers are staged on the runtime, and nothing is
+	// committed until Build succeeds. The defers restore the parent
+	// container, remove newly added provider owners, the scope, and the
+	// builtModules mark when any step fails.
+	parentContainer := app.Container
+	txn := parentContainer.Begin()
+	app.Container = txn
+	txnActive := true
+	defer func() {
+		if txnActive {
+			app.Container = parentContainer
+		}
+	}()
+	ownersBefore := make(map[string]bool, len(app.providerOwners))
+	for name := range app.providerOwners {
+		ownersBefore[name] = true
+	}
+	defer func() {
+		if moduleRegistered {
+			return
+		}
+		for name := range app.providerOwners {
+			if !ownersBefore[name] {
+				delete(app.providerOwners, name)
+			}
+		}
+	}()
+
+	for _, p := range rt.providers {
 		if err := app.registerProvider(m.displayName(), p, isolated); err != nil {
 			return err
 		}
 		scope.own[p.Name] = true
 	}
-	for _, c := range m.Controllers {
-		app.mountControllerFor(m.displayName(), c)
-	}
+	rt.controllers = append(rt.controllers, m.Controllers...)
 	if m.BuildControllers != nil {
 		built, err := m.BuildControllers(app)
 		if err != nil {
 			return fmt.Errorf("grove: module %q controllers: %w", m.displayName(), err)
 		}
-		for _, c := range built {
-			app.mountControllerFor(m.displayName(), c)
-		}
+		rt.controllers = append(rt.controllers, built...)
 	}
 	if m.Build != nil {
 		if err := m.Build(scope); err != nil {
 			return fmt.Errorf("grove: module %q build: %w", m.displayName(), err)
 		}
 	}
-	if h := cloneModuleHooks(m.Hooks); !h.empty() {
+	if err := app.mountControllers(m.displayName(), rt.controllers); err != nil {
+		return err
+	}
+	parentContainer.Commit(txn)
+	app.Container = parentContainer
+	txnActive = false
+	if h := cloneModuleHooks(rt.hooks); !h.empty() {
 		app.lifecycle = append(app.lifecycle, moduleLifecycle{name: m.displayName(), hooks: h})
 	}
 	app.moduleDefs = append(app.moduleDefs, m)
+	app.moduleRuntimes = append(app.moduleRuntimes, rt)
+	app.runtimeByDef[m] = rt
 	scopeRegistered = true
 	moduleRegistered = true
 	return nil

@@ -43,7 +43,9 @@ func (m *ModuleContext) OnModuleInit(fn func(context.Context) error) {
 	if m == nil || m.Module == nil || fn == nil {
 		return
 	}
-	m.Module.Hooks.Init = append(m.Module.Hooks.Init, fn)
+	if h := m.hooksRef(); h != nil {
+		h.Init = append(h.Init, fn)
+	}
 }
 
 // OnApplicationBootstrap appends a hook that runs after every module
@@ -52,7 +54,9 @@ func (m *ModuleContext) OnApplicationBootstrap(fn func(context.Context) error) {
 	if m == nil || m.Module == nil || fn == nil {
 		return
 	}
-	m.Module.Hooks.Bootstrap = append(m.Module.Hooks.Bootstrap, fn)
+	if h := m.hooksRef(); h != nil {
+		h.Bootstrap = append(h.Bootstrap, fn)
+	}
 }
 
 // OnModuleDestroy appends a shutdown hook. Hooks run in reverse order.
@@ -60,7 +64,9 @@ func (m *ModuleContext) OnModuleDestroy(fn func(context.Context) error) {
 	if m == nil || m.Module == nil || fn == nil {
 		return
 	}
-	m.Module.Hooks.Destroy = append(m.Module.Hooks.Destroy, fn)
+	if h := m.hooksRef(); h != nil {
+		h.Destroy = append(h.Destroy, fn)
+	}
 }
 
 // OnApplicationShutdown appends a hook that runs after module destroy
@@ -69,7 +75,9 @@ func (m *ModuleContext) OnApplicationShutdown(fn func(context.Context) error) {
 	if m == nil || m.Module == nil || fn == nil {
 		return
 	}
-	m.Module.Hooks.Shutdown = append(m.Module.Hooks.Shutdown, fn)
+	if h := m.hooksRef(); h != nil {
+		h.Shutdown = append(h.Shutdown, fn)
+	}
 }
 
 // RegisterLifecycle adapts a provider that implements one or more
@@ -82,10 +90,12 @@ func (m *ModuleContext) RegisterLifecycle(v any) {
 		return
 	}
 	h := hooksFrom(v)
-	m.Module.Hooks.Init = append(m.Module.Hooks.Init, h.Init...)
-	m.Module.Hooks.Bootstrap = append(m.Module.Hooks.Bootstrap, h.Bootstrap...)
-	m.Module.Hooks.Destroy = append(m.Module.Hooks.Destroy, h.Destroy...)
-	m.Module.Hooks.Shutdown = append(m.Module.Hooks.Shutdown, h.Shutdown...)
+	if dst := m.hooksRef(); dst != nil {
+		dst.Init = append(dst.Init, h.Init...)
+		dst.Bootstrap = append(dst.Bootstrap, h.Bootstrap...)
+		dst.Destroy = append(dst.Destroy, h.Destroy...)
+		dst.Shutdown = append(dst.Shutdown, h.Shutdown...)
+	}
 }
 
 // hooksFrom extracts lifecycle interfaces from v. Used for legacy

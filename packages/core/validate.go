@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/brandonbert8/grove/packages/di"
 )
 
 // ValidationError aggregates architecture problems found by App.Validate.
@@ -52,6 +54,7 @@ func (a *App) Validate() error {
 
 	problems = append(problems, a.importProblems()...)
 	problems = append(problems, a.providerProblems()...)
+	problems = append(problems, a.dependencyProblems()...)
 	problems = append(problems, a.exportProblems()...)
 	problems = append(problems, a.routeProblems()...)
 
@@ -141,7 +144,7 @@ func (a *App) providerProblems() []string {
 		if m == nil {
 			continue
 		}
-		for _, p := range m.Providers {
+		for _, p := range a.providersFor(m) {
 			if p.Name == "" {
 				continue
 			}
@@ -153,6 +156,50 @@ func (a *App) providerProblems() []string {
 		if len(mods) > 1 {
 			problems = append(problems, fmt.Sprintf("provider %q is registered by multiple modules: %s", name, strings.Join(mods, ", ")))
 		}
+	}
+	return problems
+}
+
+// dependencyProblems validates declared Provider.DependsOn edges: each
+// key must exist, be visible from the owning module, have a compatible
+// lifetime, and not form a cycle. DependsOn is optional, so providers
+// that use the service-locator style keep validating as before.
+func (a *App) dependencyProblems() []string {
+	var problems []string
+	for _, m := range a.moduleDefs {
+		if m == nil {
+			continue
+		}
+		scope := a.moduleScopes[m]
+		for _, p := range a.providersFor(m) {
+			if p.Name == "" {
+				continue
+			}
+			for _, dep := range p.DependsOn {
+				if dep == "" {
+					problems = append(problems, fmt.Sprintf("module %q provider %q declares an empty dependency", m.displayName(), p.Name))
+					continue
+				}
+				if dep == p.Name {
+					problems = append(problems, fmt.Sprintf("module %q provider %q depends on itself", m.displayName(), p.Name))
+					continue
+				}
+				if !a.Container.Has(dep) {
+					problems = append(problems, fmt.Sprintf("module %q provider %q depends on unknown provider %q", m.displayName(), p.Name, dep))
+					continue
+				}
+				if scope != nil && !scope.Visible(dep) {
+					problems = append(problems, fmt.Sprintf("module %q provider %q cannot see dependency %q owned by module %q (not exported)", m.displayName(), p.Name, dep, a.providerOwners[dep]))
+				}
+				if depLifetime, ok := a.Container.Lifetime(dep); ok && depLifetime == di.RequestScoped && p.Lifetime != di.RequestScoped {
+					problems = append(problems, fmt.Sprintf("module %q provider %q is %s but depends on request-scoped provider %q", m.displayName(), p.Name, p.Lifetime, dep))
+				}
+			}
+		}
+	}
+	names, deps := a.providerGraph()
+	if _, cycle := topoProviders(names, deps); len(cycle) > 0 {
+		problems = append(problems, "provider dependency cycle: "+strings.Join(cycle, " -> "))
 	}
 	return problems
 }

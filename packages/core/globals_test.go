@@ -1,9 +1,13 @@
 package grove
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/brandonbert8/grove/packages/router"
@@ -33,6 +37,38 @@ func TestUseInterceptorsHeader(t *testing.T) {
 	app.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/h", nil))
 	if rec.Header().Get("X-App") != "grove" {
 		t.Fatalf("missing interceptor header: %v", rec.Header())
+	}
+}
+
+type hijackRecorder struct {
+	http.ResponseWriter
+	hijacked bool
+}
+
+func (w *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.hijacked = true
+	return nil, nil, nil
+}
+
+func TestCaptureWriterPreservesCapabilities(t *testing.T) {
+	dst := &hijackRecorder{ResponseWriter: httptest.NewRecorder()}
+	cw := &captureWriter{dst: dst, header: make(http.Header)}
+
+	if cw.Unwrap() != dst {
+		t.Fatal("Unwrap did not expose the destination writer")
+	}
+	if _, _, err := cw.Hijack(); err != nil || !dst.hijacked {
+		t.Fatalf("Hijack = %v, hijacked=%v", err, dst.hijacked)
+	}
+	if err := cw.Push("/asset.js", nil); !errors.Is(err, http.ErrNotSupported) {
+		t.Fatalf("Push error = %v, want ErrNotSupported", err)
+	}
+	n, err := cw.ReadFrom(strings.NewReader("hello"))
+	if err != nil || n != 5 {
+		t.Fatalf("ReadFrom = %d, %v", n, err)
+	}
+	if cw.body.String() != "hello" {
+		t.Fatalf("captured body = %q", cw.body.String())
 	}
 }
 

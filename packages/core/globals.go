@@ -1,8 +1,11 @@
 package grove
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 
@@ -223,6 +226,30 @@ func (w *captureWriter) Flush() {
 	if f, ok := w.dst.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Unwrap exposes the destination writer to http.ResponseController.
+func (w *captureWriter) Unwrap() http.ResponseWriter { return w.dst }
+
+// Hijack forwards to the destination when it supports hijacking.
+func (w *captureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.dst.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, http.ErrNotSupported
+}
+
+// Push forwards HTTP/2 server pushes when supported.
+func (w *captureWriter) Push(target string, opts *http.PushOptions) error {
+	if p, ok := w.dst.(http.Pusher); ok {
+		return p.Push(target, opts)
+	}
+	return http.ErrNotSupported
+}
+
+// ReadFrom copies through Write so mapping/buffering still applies.
+func (w *captureWriter) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{w}, r)
 }
 
 func (w *captureWriter) streamThrough() {
