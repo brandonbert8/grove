@@ -34,6 +34,9 @@ type EndpointDoc struct {
 	BodySchema map[string]any
 	// ResponseSchemas optionally carries per-status response schemas.
 	ResponseSchemas map[int]any
+	// Schemas carries reusable component schemas referenced by
+	// BodySchema/ResponseSchemas ($ref targets).
+	Schemas map[string]any
 }
 
 // Docs returns the endpoint metadata recorded during Register, in
@@ -86,6 +89,7 @@ func (a *App) RecordDocs(c ControllerDef) {
 			Security:        mergeTags(c.Security, e.Security),
 			BodySchema:      e.BodySchema,
 			ResponseSchemas: copySchemas(e.ResponseSchemas),
+			Schemas:         copySchemasAny(e.Schemas),
 		}
 		// Last wins, like the router: re-recording a route replaces it
 		// instead of shadowing the spec with phantoms.
@@ -124,6 +128,18 @@ func copySchemas(m map[int]any) map[int]any {
 		return nil
 	}
 	out := make(map[int]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// copySchemasAny duplicates a component-schema map (nil stays nil).
+func copySchemasAny(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = v
 	}

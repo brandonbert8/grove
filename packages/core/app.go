@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/brandonbert8/grove/packages/config"
@@ -77,6 +78,11 @@ type App struct {
 	// docsVersion increments whenever docs changes. Caches (notably
 	// openapi.Mount) use it to invalidate without missing late routes.
 	docsVersion uint64
+	// securitySchemes holds OpenAPI schemes registered on this app.
+	// openapi.RegisterSecurityScheme remains a process-wide fallback.
+	securityMu             sync.RWMutex
+	securitySchemes        map[string]SecurityScheme
+	securitySchemesVersion uint64
 	// globalPrefix scopes every controller route (e.g. "v1" → "/v1/...").
 	// Excluded prefixes (health, docs) bypass it.
 	globalPrefix     string

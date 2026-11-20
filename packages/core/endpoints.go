@@ -143,6 +143,21 @@ func WithBodySchema(schema map[string]any) EndpointOption {
 	return func(e *Endpoint) { e.BodySchema = schema }
 }
 
+// WithSchemas attaches reusable component schemas referenced by
+// BodySchema/ResponseSchemas ($ref targets). openapi.WithBody and
+// openapi.WithResponse call it automatically; use it directly when you
+// assemble schemas by hand.
+func WithSchemas(schemas map[string]any) EndpointOption {
+	return func(e *Endpoint) {
+		if e.Schemas == nil && len(schemas) > 0 {
+			e.Schemas = map[string]any{}
+		}
+		for name, schema := range schemas {
+			e.Schemas[name] = schema
+		}
+	}
+}
+
 // WithResponseSchema attaches a per-status response JSON Schema for
 // docs. Prefer openapi.WithResponse[T](code, desc): it sets both the
 // description and the schema from the DTO type.
