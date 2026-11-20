@@ -46,16 +46,22 @@ type Response struct {
 //	    openapi.WithBody[CreateUser](),
 //	    openapi.WithResponse[User](201, "created user"))
 func WithBody[T any]() grove.EndpointOption {
-	return grove.WithBodySchema(map[string]any(SchemaFor[T]()))
+	schema, defs := SchemaRefFor[T]()
+	return func(e *grove.Endpoint) {
+		grove.WithBodySchema(map[string]any(schema))(e)
+		grove.WithSchemas(defs)(e)
+	}
 }
 
 // WithResponse sets the response description for code and attaches the
 // response JSON Schema derived from DTO type T (the @ApiResponse(type)
 // equivalent).
 func WithResponse[T any](code int, desc string) grove.EndpointOption {
+	schema, defs := SchemaRefFor[T]()
 	return func(e *grove.Endpoint) {
 		grove.WithResponses(map[int]string{code: desc})(e)
-		grove.WithResponseSchema(code, map[string]any(SchemaFor[T]()))(e)
+		grove.WithResponseSchema(code, map[string]any(schema))(e)
+		grove.WithSchemas(defs)(e)
 	}
 }
 
@@ -73,11 +79,7 @@ type Operation struct {
 }
 
 // SecurityScheme is one components.securitySchemes entry.
-type SecurityScheme struct {
-	Type         string `json:"type"`
-	Scheme       string `json:"scheme,omitempty"`
-	BearerFormat string `json:"bearerFormat,omitempty"`
-}
+type SecurityScheme = grove.SecurityScheme
 
 // knownSchemes are the security scheme names Grove understands out of the
 // box. Operations referencing other names still list them; register custom
@@ -89,23 +91,32 @@ var knownSchemes = map[string]SecurityScheme{
 
 // extraSchemes holds security schemes registered via RegisterSecurityScheme.
 var (
-	extraSchemes   = map[string]SecurityScheme{}
-	schemesMu      sync.RWMutex
-	schemesVersion atomic.Uint64
+	extraSchemes         = map[string]SecurityScheme{}
+	schemesMu            sync.RWMutex
+	globalSchemesVersion atomic.Uint64
 )
 
 // RegisterSecurityScheme registers a custom security scheme (apiKey,
 // oauth2, openIdConnect, bearer variants) so Build emits it under
 // components.securitySchemes instead of leaving a dangling reference.
 func RegisterSecurityScheme(name string, scheme SecurityScheme) {
+	if name == "" {
+		return
+	}
 	schemesMu.Lock()
 	extraSchemes[name] = scheme
 	schemesMu.Unlock()
-	schemesVersion.Add(1)
+	globalSchemesVersion.Add(1)
 }
 
-// lookupScheme returns a built-in or registered security scheme.
-func lookupScheme(name string) (SecurityScheme, bool) {
+// lookupScheme prefers an app-scoped scheme, then process-wide
+// registrations, then built-ins.
+func lookupScheme(app *grove.App, name string) (SecurityScheme, bool) {
+	if app != nil {
+		if scheme, ok := app.LookupSecurityScheme(name); ok {
+			return scheme, true
+		}
+	}
 	if scheme, ok := knownSchemes[name]; ok {
 		return scheme, true
 	}
@@ -154,12 +165,21 @@ func Build(app *grove.App, info Info) Spec {
 		if summary == "" {
 			summary = strings.ToUpper(d.Method) + " " + d.Path
 		}
-		responses := map[string]Response{"default": {Description: desc}}
+		if len(d.Schemas) > 0 {
+			ensureSchemas(&s)
+			schemas, _ := s.Components["schemas"].(map[string]any)
+			for name, schema := range d.Schemas {
+				if _, exists := schemas[name]; !exists {
+					schemas[name] = schema
+				}
+			}
+		}
+		responses := map[string]Response{}
 		if len(d.Responses) == 0 {
 			if strings.ToUpper(d.Method) == "POST" {
-				responses = map[string]Response{"201": {Description: "Created"}}
+				responses["201"] = Response{Description: "Created"}
 			} else {
-				responses = map[string]Response{"200": {Description: "OK"}}
+				responses["200"] = Response{Description: "OK"}
 			}
 		}
 		for code, text := range d.Responses {
@@ -169,15 +189,7 @@ func Build(app *grove.App, info Info) Spec {
 			}
 			resp := Response{Description: text}
 			if schema, ok := d.ResponseSchemas[code].(map[string]any); ok && len(schema) > 0 {
-				refName := operationID(d.Method, d.Path) + "Resp" + key
-				ensureSchemas(&s)
-				schemas, _ := s.Components["schemas"].(map[string]any)
-				schemas[refName] = schema
-				resp.Content = map[string]any{
-					"application/json": map[string]any{
-						"schema": map[string]any{"$ref": "#/components/schemas/" + refName},
-					},
-				}
+				resp.Content = jsonContent(schema)
 			}
 			responses[key] = resp
 		}
@@ -187,7 +199,7 @@ func Build(app *grove.App, info Info) Spec {
 				continue
 			}
 			security = append(security, map[string][]string{name: {}})
-			scheme, ok := lookupScheme(name)
+			scheme, ok := lookupScheme(app, name)
 			if ok {
 				if s.Components == nil {
 					s.Components = map[string]any{}
@@ -201,10 +213,6 @@ func Build(app *grove.App, info Info) Spec {
 			}
 		}
 		if len(d.BodySchema) > 0 {
-			ensureSchemas(&s)
-			schemas, _ := s.Components["schemas"].(map[string]any)
-			refName := operationID(d.Method, d.Path) + "Body"
-			schemas[refName] = d.BodySchema
 			item[method] = Operation{
 				OperationID: operationID(d.Method, d.Path),
 				Summary:     summary,
@@ -214,11 +222,7 @@ func Build(app *grove.App, info Info) Spec {
 				Parameters:  append(pathParams(d.Path), queryParams(d.Query)...),
 				RequestBody: map[string]any{
 					"required": true,
-					"content": map[string]any{
-						"application/json": map[string]any{
-							"schema": map[string]any{"$ref": "#/components/schemas/" + refName},
-						},
-					},
+					"content":  jsonContent(d.BodySchema),
 				},
 				Responses: responses,
 				Security:  security,
@@ -237,6 +241,13 @@ func Build(app *grove.App, info Info) Spec {
 		}
 	}
 	return s
+}
+
+// jsonContent wraps a schema as an application/json media type.
+func jsonContent(schema map[string]any) map[string]any {
+	return map[string]any{
+		"application/json": map[string]any{"schema": map[string]any(schema)},
+	}
 }
 
 // ensureSchemas initializes components.schemas for $ref targets.
@@ -363,19 +374,24 @@ func (s Spec) Handler() http.Handler {
 // (App.Docs version, registered security schemes version), so routes or
 // schemes added after Mount still show up on the next request.
 type specCache struct {
-	mu             sync.Mutex
-	docsVersion    uint64
-	schemesVersion uint64
-	raw            []byte
+	mu                   sync.Mutex
+	docsVersion          uint64
+	appSchemesVersion    uint64
+	globalSchemesVersion uint64
+	raw                  []byte
 }
 
 func (c *specCache) bytes(app *grove.App, info Info) ([]byte, error) {
 	docsVersion := app.DocsVersion()
-	schemesVersion := schemesVersion.Load()
+	appSchemesVersion := app.SecuritySchemesVersion()
+	globalVersion := globalSchemesVersion.Load()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.raw != nil && c.docsVersion == docsVersion && c.schemesVersion == schemesVersion {
+	if c.raw != nil &&
+		c.docsVersion == docsVersion &&
+		c.appSchemesVersion == appSchemesVersion &&
+		c.globalSchemesVersion == globalVersion {
 		return c.raw, nil
 	}
 	raw, err := Build(app, info).JSON()
@@ -384,7 +400,8 @@ func (c *specCache) bytes(app *grove.App, info Info) ([]byte, error) {
 	}
 	c.raw = raw
 	c.docsVersion = docsVersion
-	c.schemesVersion = schemesVersion
+	c.appSchemesVersion = appSchemesVersion
+	c.globalSchemesVersion = globalVersion
 	return raw, nil
 }
 

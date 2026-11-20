@@ -132,8 +132,11 @@ func TestExplicitQueryResponsesSecurity(t *testing.T) {
 		t.Fatalf("query param = %v", first)
 	}
 	responses, _ := get["responses"].(map[string]any)
-	if responses["200"] == nil || responses["400"] == nil || responses["default"] == nil {
-		t.Fatalf("responses = %v, want 200+400+default", responses)
+	if responses["200"] == nil || responses["400"] == nil {
+		t.Fatalf("responses = %v, want 200+400", responses)
+	}
+	if _, ok := responses["default"]; ok {
+		t.Fatalf("explicit responses must not gain a phantom default: %v", responses)
 	}
 	sec, _ := get["security"].([]any)
 	if len(sec) != 1 {
