@@ -38,7 +38,7 @@ _Composition over magic · compile-time over reflection · clear boundaries from
 | `@UseInterceptors()` / `APP_INTERCEPTOR` | `app.UseInterceptors()` + `grove.WrapData()` / `MapResponse()` |
 | `ValidationPipe` + `@Body()` / `@Query()` / `@Param()` | `grove.HandleBody(fn, 201)` / `pipes.HandleQuery` / `pipes.HandlePath` / `pipes.HandleBodyQuery` (decode + bind + strict-validate + dispatch). `pipes.Body[T]` / `BindQuery` / `BindHeader` / `BindPath` stay as the manual escape hatch |
 | `ParseIntPipe` | `pipes.Path[int](c, "id")` — one generic, not one class per type |
-| `@ApiOperation` + Swagger | `WithSummary/Tags/Responses/Security` options + `openapi.WithBody[DTO]()` / `WithResponse[DTO]()` + `openapi.Mount` (+ `openapi.Lint`) |
+| `@ApiOperation` + Swagger | `WithSummary/Tags/Responses/Security` options + `openapi.WithBody[DTO]()` / `WithResponse[DTO]()` (shared `$ref` components) + `openapi.Mount` (+ `openapi.Lint`), with app-scoped schemes via `App.RegisterSecurityScheme` |
 | Passport JWT | `auth.Service` + `AuthGuard` + `RequireRole` |
 | `bcrypt` | `auth.HashPassword` / `ComparePassword` |
 | `OnModuleInit` / `OnModuleDestroy` | `ModuleContext.OnModuleInit` / `OnModuleDestroy` (or `RegisterLifecycle`) |
@@ -245,6 +245,11 @@ grove.GET("/{id}", pipes.HandlePath(ctrl.Get, 200))
 // Manual pipes.Body[T] / BindQuery / BindHeader / BindPath stay as the
 // escape hatch for handlers needing the raw values mid-logic.
 ```
+
+`WithBody`/`WithResponse` emit shared `$ref` components, so nested DTOs
+are defined once and self-referential types cannot recurse forever.
+Register auth schemes per app so multiple apps in one process stay
+isolated: `app.RegisterSecurityScheme("bearerAuth", grove.SecurityScheme{Type: "http", Scheme: "bearer"})`.
 
 Errors carry a status, a stable code, details, and an optional cause:
 

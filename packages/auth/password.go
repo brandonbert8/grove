@@ -30,7 +30,7 @@ func HashPassword(password string) (string, error) {
 // that callers might ignore — so login handlers fail closed:
 //
 //	if err := auth.ComparePassword(u.passwordHash, in.Password); err != nil {
-//	    return grove.Unauthorized("invalid credentials")
+//	    return httperr.Unauthorized("invalid credentials")
 //	}
 func ComparePassword(hash, password string) error {
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	grove "github.com/brandonbert8/grove/packages/core"
+	"github.com/brandonbert8/grove/packages/httperr"
 	"github.com/brandonbert8/grove/packages/router"
 )
 
@@ -18,23 +18,23 @@ type ctxKey struct{}
 //	guard := auth.AuthGuard(jwtService)
 //	users := grove.ControllerDef{Prefix: "/users", Middleware: []router.Middleware{guard}, ...}
 func AuthGuard(svc *Service) router.Middleware {
-	return grove.UseGuard(grove.GuardFunc(func(c router.Context) error {
+	return guard(func(c router.Context) error {
 		token, ok := bearerToken(c.Header("Authorization"))
 		if !ok {
 			c.ResponseWriter().Header().Set("WWW-Authenticate", `Bearer realm="grove"`)
-			return grove.Unauthorized("invalid credentials")
+			return httperr.Unauthorized("invalid credentials")
 		}
 		claims, err := svc.Verify(token)
 		if err != nil {
 			c.ResponseWriter().Header().Set("WWW-Authenticate", `Bearer realm="grove"`)
-			return grove.Unauthorized("invalid credentials")
+			return httperr.Unauthorized("invalid credentials")
 		}
 		// Attach claims without mutating a shared *http.Request in
 		// place (data race when middlewares retain the pointer).
 		req := c.Request().WithContext(context.WithValue(c.Request().Context(), ctxKey{}, claims))
 		c.SetRequest(req)
 		return nil
-	}))
+	})
 }
 
 // CurrentUser returns the verified claims for the request, or false when
@@ -54,18 +54,18 @@ func RequireRole(role string) router.Middleware {
 	if role == "" {
 		panic("auth: RequireRole role must not be empty")
 	}
-	return grove.UseGuard(grove.GuardFunc(func(c router.Context) error {
+	return guard(func(c router.Context) error {
 		claims, ok := CurrentUser(c)
 		if !ok {
-			return grove.Unauthorized("invalid credentials")
+			return httperr.Unauthorized("invalid credentials")
 		}
 		for _, r := range claimRoles(claims) {
 			if r == role {
 				return nil
 			}
 		}
-		return grove.Forbidden("insufficient role")
-	}))
+		return httperr.Forbidden("insufficient role")
+	})
 }
 
 // RequireAnyRole passes when the caller carries at least one of roles.
@@ -78,10 +78,10 @@ func RequireAnyRole(roles ...string) router.Middleware {
 			panic("auth: RequireAnyRole role must not be empty")
 		}
 	}
-	return grove.UseGuard(grove.GuardFunc(func(c router.Context) error {
+	return guard(func(c router.Context) error {
 		claims, ok := CurrentUser(c)
 		if !ok {
-			return grove.Unauthorized("invalid credentials")
+			return httperr.Unauthorized("invalid credentials")
 		}
 		have := claimRoles(claims)
 		for _, want := range roles {
@@ -91,8 +91,8 @@ func RequireAnyRole(roles ...string) router.Middleware {
 				}
 			}
 		}
-		return grove.Forbidden("insufficient role")
-	}))
+		return httperr.Forbidden("insufficient role")
+	})
 }
 
 // claimRoles normalizes Extra["roles"] across JSON and hand-built shapes.
@@ -116,6 +116,19 @@ func claimRoles(claims Claims) []string {
 		return out
 	default:
 		return nil
+	}
+}
+
+// guard adapts an auth check to router middleware without importing the
+// core guard helpers, keeping auth free of the framework package.
+func guard(check func(router.Context) error) router.Middleware {
+	return func(next router.HandlerFunc) router.HandlerFunc {
+		return func(c router.Context) error {
+			if err := check(c); err != nil {
+				return err
+			}
+			return next(c)
+		}
 	}
 }
 

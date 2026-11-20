@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OpenAPI DTOs now emit reusable `$ref` components: `WithBody[T]` and
+  `WithResponse[T]` share nested struct definitions, recursive DTOs
+  terminate on the reference instead of overflowing, and `SchemaFor[T]`
+  still produces a self-contained inline schema. `openapi.SchemaRefFor[T]`
+  exposes the same root + definitions pair for hand-built specs.
+- `App.RegisterSecurityScheme` scopes security schemes to one app, so two
+  apps in the same process no longer overwrite each other. The
+  package-level `openapi.RegisterSecurityScheme` remains a fallback.
 - Interface-first DI: `grove.ProvideAs[I]`, `ProvideValueAs[I]`,
   `Provide0As[I]`, and `ProvideRequestAs[I]` bind a concrete
   implementation to an interface key, and `grovtest.OverrideAs[I]`
@@ -121,6 +129,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The rate limiter now sweeps idle buckets before failing open at
+  `MaxClients` (throttled to once a minute), so expired clients stop
+  holding slots forever and new clients are not locked out.
+- Configuration keys are normalized to upper case across `.env`,
+  process environment, overrides, aliases, `WithRequired`, and strict
+  mode. Lowercase `.env` names such as `port=3000` now load correctly.
+- OpenAPI operations with explicit responses no longer gain a phantom
+  `default` entry; the fallback applies only when no responses are
+  declared.
+- `auth` no longer imports `core`: guards return plain `router.Middleware`
+  and 401/403 errors come from `httperr`, breaking the package cycle.
 - `grove new --force` refuses project names that resolve outside the
   parent directory (`..`, `a/../b`) or to a filesystem root (`/`,
   `C:\`), so a forced scaffold can no longer delete an unrelated tree.

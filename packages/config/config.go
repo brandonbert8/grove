@@ -163,6 +163,8 @@ func (c Config) IsTest() bool { return c.Env == "test" }
 
 // mergedEnv resolves .env + process env + overrides into one map.
 // Precedence (later wins): .env file, process environment, overrides.
+// Keys are normalized to upper case so `.env` files may use lowercase
+// names and aliases stay case-insensitive across every source.
 func mergedEnv(o *options) (map[string]string, error) {
 	merged := map[string]string{}
 	if o.envPath != "" {
@@ -171,17 +173,21 @@ func mergedEnv(o *options) (map[string]string, error) {
 			return nil, err
 		}
 		for k, v := range fileVars {
-			merged[k] = v
+			merged[normalizeKey(k)] = v
 		}
 	}
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		merged[name] = value
+		merged[normalizeKey(name)] = value
 	}
 	for k, v := range o.over {
-		merged[strings.ToUpper(k)] = v
+		merged[normalizeKey(k)] = v
 	}
 	return merged, nil
+}
+
+func normalizeKey(key string) string {
+	return strings.ToUpper(strings.TrimSpace(key))
 }
 
 // Merged returns the merged environment view used by Load (for Get and

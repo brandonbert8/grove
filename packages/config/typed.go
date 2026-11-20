@@ -51,7 +51,8 @@ func LoadAs[T any](opts ...Option) (*T, error) {
 		return nil, err
 	}
 	for _, name := range o.required {
-		key := strings.ToUpper(strings.TrimSpace(name))
+		key := normalizeKey(name)
+		known[key] = true
 		if strings.TrimSpace(merged[key]) == "" {
 			return nil, fmt.Errorf("config: required variable %q is not set", name)
 		}
@@ -123,11 +124,11 @@ func decodeStruct(v reflect.Value, prefix string, env map[string]string, known m
 		if key == "" {
 			key = joinEnv(prefix, toEnv(sf.Name))
 		}
-		key = strings.ToUpper(strings.TrimSpace(key))
+		key = normalizeKey(key)
 		known[key] = true
 		aliases := splitList(sf.Tag.Get("aliases"))
 		for _, alias := range aliases {
-			known[strings.ToUpper(alias)] = true
+			known[normalizeKey(alias)] = true
 		}
 
 		raw, ok := lookupKey(env, key)
@@ -303,7 +304,7 @@ func redactValue(v reflect.Value, prefix string, lines *[]string) {
 }
 
 func lookupKey(env map[string]string, key string) (string, bool) {
-	key = strings.ToUpper(strings.TrimSpace(key))
+	key = normalizeKey(key)
 	if v, ok := env[key]; ok && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v), true
 	}
