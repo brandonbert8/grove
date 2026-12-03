@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Low-boilerplate wiring: `App.RegisterDefs` / `MustRegisterDefs` accept
+  `*ModuleDef` directly (no `AsModule()`), `grove.Routes(prefix, endpoints...)`
+  replaces `ControllerDef{... Endpoints: []grove.Endpoint{...}}`, and the
+  chainable `WithTags`/`WithSecurity`/`WithMiddleware`/`WithVersion`/`Add`
+  methods keep route tables readable. `grove routes` understands `Routes`.
+- `grove.Singleton`, `grove.Transient`, `grove.SingletonErr`, and
+  `grove.TransientErr` build providers from plain constructors without the
+  `di` import or lifetime argument: `grove.Singleton(NewUsersService)`.
+- `grove new` and `grove generate` now emit the concise wiring above, so
+  new modules and scaffolds start with less repetitive code.
 - OpenAPI DTOs now emit reusable `$ref` components: `WithBody[T]` and
   `WithResponse[T]` share nested struct definitions, recursive DTOs
   terminate on the reference instead of overflowing, and `SchemaFor[T]`

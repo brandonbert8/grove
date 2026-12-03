@@ -8,7 +8,6 @@ package main
 
 import (
 	grove "github.com/brandonbert8/grove/packages/core"
-	"github.com/brandonbert8/grove/packages/di"
 	"github.com/brandonbert8/grove/packages/middleware"
 	"github.com/brandonbert8/grove/packages/router"
 )
@@ -45,15 +44,12 @@ func (c *GreetingController) Greet(ctx router.Context) error {
 var HelloModule = &grove.ModuleDef{
 	Name: "hello",
 	Providers: []grove.Provider{
-		grove.Provide0(di.Singleton, NewGreetingService),
+		grove.Singleton(NewGreetingService),
 	},
 	Build: grove.Build(NewGreetingController, func(ctrl *GreetingController) grove.ControllerDef {
-		return grove.ControllerDef{
-			Prefix: "/hello",
-			Endpoints: []grove.Endpoint{
-				grove.GET("", ctrl.Greet),
-			},
-		}
+		return grove.Routes("/hello",
+			grove.GET("", ctrl.Greet),
+		)
 	}),
 }
 
@@ -62,9 +58,9 @@ func main() {
 	app.Router.Use(middleware.DefaultChain(app.Logger)...)
 	app.Router.Use(grove.RequestScope(app))
 	app.EnableStrictProviders()
-	app.MustRegister(
-		HelloModule.AsModule(),
-		grove.HealthModule("").AsModule(),
+	app.MustRegisterDefs(
+		HelloModule,
+		grove.HealthModule(""),
 	)
 	if err := app.VerifyExports(); err != nil {
 		panic(err)

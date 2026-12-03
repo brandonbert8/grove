@@ -24,9 +24,9 @@ func main() {
 	app.EnableStrictProviders()
 	app.SetGlobalPrefix("/v1", "/healthz", "/openapi.json")
 	// UsersModule imports AuthModule, which builds first exactly once.
-	app.MustRegister(
-		users.UsersModule.AsModule(),
-		grove.HealthModule("").AsModule(),
+	app.MustRegisterDefs(
+		users.UsersModule,
+		grove.HealthModule(""),
 	)
 	if err := app.VerifyExports(); err != nil {
 		panic(err)

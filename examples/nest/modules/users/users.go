@@ -10,7 +10,6 @@ import (
 
 	fauth "github.com/brandonbert8/grove/packages/auth"
 	grove "github.com/brandonbert8/grove/packages/core"
-	"github.com/brandonbert8/grove/packages/di"
 	"github.com/brandonbert8/grove/packages/openapi"
 	"github.com/brandonbert8/grove/packages/pipes"
 	"github.com/brandonbert8/grove/packages/router"
@@ -138,39 +137,31 @@ var UsersModule = &grove.ModuleDef{
 	Name:    "users",
 	Imports: []*grove.ModuleDef{authmod.AuthModule},
 	Providers: []grove.Provider{
-		grove.Provide(di.Singleton, func(*di.Container) (*Service, error) {
-			return NewService(), nil
-		}),
+		grove.Singleton(NewService),
 	},
 	Build: grove.BuildWith(NewController, func(m *grove.ModuleContext, ctrl *Controller) (grove.ControllerDef, error) {
 		guard, err := authmod.Guard(m.App.Container)
 		if err != nil {
 			return grove.ControllerDef{}, err
 		}
-		return grove.ControllerDef{
-			Prefix:     "/users",
-			Tags:       []string{"users"},
-			Security:   []string{"bearerAuth"},
-			Middleware: []router.Middleware{guard},
-			Endpoints: []grove.Endpoint{
-				grove.GET("", pipes.HandleQuery(ctrl.List, 200),
-					grove.WithSummary("List users"),
-					grove.WithQuery(
-						grove.QueryParam("q", "Filter by name substring", false),
-						grove.QueryParamTyped("limit", "Max users (0 = all)", false, "integer"),
-					),
-					grove.WithResponses(map[int]string{200: "users + viewer"})),
-				grove.GET("/{id}", pipes.HandlePath(ctrl.Get, 200),
-					grove.WithSummary("Get user"),
-					grove.WithResponses(map[int]string{200: "user", 404: "unknown id"}),
-					openapi.WithResponse[User](200, "user")),
-				grove.POST("", grove.HandleBodyCreate(ctrl.Create),
-					grove.Use(fauth.RequireRole("admin")),
-					grove.WithSummary("Create user (admin)"),
-					openapi.WithBody[createInput](),
-					openapi.WithResponse[User](201, "created user"),
-					grove.WithResponses(map[int]string{401: "missing token", 403: "non-admin", 422: "invalid DTO"})),
-			},
-		}, nil
+		return grove.Routes("/users",
+			grove.GET("", pipes.HandleQuery(ctrl.List, 200),
+				grove.WithSummary("List users"),
+				grove.WithQuery(
+					grove.QueryParam("q", "Filter by name substring", false),
+					grove.QueryParamTyped("limit", "Max users (0 = all)", false, "integer"),
+				),
+				grove.WithResponses(map[int]string{200: "users + viewer"})),
+			grove.GET("/{id}", pipes.HandlePath(ctrl.Get, 200),
+				grove.WithSummary("Get user"),
+				grove.WithResponses(map[int]string{200: "user", 404: "unknown id"}),
+				openapi.WithResponse[User](200, "user")),
+			grove.POST("", grove.HandleBodyCreate(ctrl.Create),
+				grove.Use(fauth.RequireRole("admin")),
+				grove.WithSummary("Create user (admin)"),
+				openapi.WithBody[createInput](),
+				openapi.WithResponse[User](201, "created user"),
+				grove.WithResponses(map[int]string{401: "missing token", 403: "non-admin", 422: "invalid DTO"})),
+		).WithTags("users").WithSecurity("bearerAuth").WithMiddleware(guard), nil
 	}),
 }

@@ -112,19 +112,13 @@ func Guard(c *di.Container) (router.Middleware, error) {
 var AuthModule = &grove.ModuleDef{
 	Name: "auth",
 	Providers: []grove.Provider{
-		grove.Provide(di.Singleton, func(*di.Container) (*fauth.Service, error) {
-			return newJWTService(), nil
-		}),
-		grove.Provide0(di.Singleton, fauth.NewMemoryRefreshStore),
+		grove.Singleton(newJWTService),
+		grove.Singleton(fauth.NewMemoryRefreshStore),
 	},
 	Build: grove.Build2(NewController, func(ctrl *Controller) grove.ControllerDef {
-		return grove.ControllerDef{
-			Prefix: "/auth",
-			Tags:   []string{"auth"},
-			Endpoints: []grove.Endpoint{
-				grove.POST("/login", grove.HandleBodyOK(ctrl.Login), grove.WithSummary("Issue token pair")),
-				grove.POST("/refresh", grove.HandleBodyOK(ctrl.Refresh), grove.WithSummary("Rotate token pair")),
-			},
-		}
+		return grove.Routes("/auth",
+			grove.POST("/login", grove.HandleBodyOK(ctrl.Login), grove.WithSummary("Issue token pair")),
+			grove.POST("/refresh", grove.HandleBodyOK(ctrl.Refresh), grove.WithSummary("Rotate token pair")),
+		).WithTags("auth")
 	}),
 }

@@ -30,10 +30,10 @@ _Composition over magic · compile-time over reflection · clear boundaries from
 
 | NestJS | Grove |
 |---|---|
-| `@Module()` | `ModuleDef` + `AsModule()` |
+| `@Module()` | `ModuleDef` + `app.MustRegisterDefs()` |
 | `exports: [Service, Module]` | `Exports` (providers) / `ExportModules` (re-export imports) |
-| `@Controller()` / `@Get()` | `XxxController` + `ControllerDef` + `grove.GET()` with `WithSummary()` options |
-| `@Injectable()` + constructor DI | `Provide` / `Provide0` + `grove.Inject[T]` / `grove.Wire(app, NewXxxController)`; `ProvideAs[I]` binds implementations to interfaces, `DependsOn`/`Dep[T]()` declares graph edges |
+| `@Controller()` / `@Get()` | `XxxController` + `grove.Routes()` + `grove.GET()` with `WithSummary()` options |
+| `@Injectable()` + constructor DI | `Singleton` / `Transient` / `Provide` + `grove.Inject[T]` / `grove.Wire(app, NewXxxController)`; `ProvideAs[I]` binds implementations to interfaces, `DependsOn`/`Dep[T]()` declares graph edges |
 | `@UseGuards()` / `APP_GUARD` | `UseGuard()` / per-controller `Middleware` / `app.UseGuards()` |
 | `@UseInterceptors()` / `APP_INTERCEPTOR` | `app.UseInterceptors()` + `grove.WrapData()` / `MapResponse()` |
 | `ValidationPipe` + `@Body()` / `@Query()` / `@Param()` | `grove.HandleBody(fn, 201)` / `pipes.HandleQuery` / `pipes.HandlePath` / `pipes.HandleBodyQuery` (decode + bind + strict-validate + dispatch). `pipes.Body[T]` / `BindQuery` / `BindHeader` / `BindPath` stay as the manual escape hatch |
@@ -102,7 +102,7 @@ func main() {
 		return nil
 	}))
 
-	app.MustRegister(grove.HealthModule("").AsModule())
+	app.MustRegisterDefs(grove.HealthModule(""))
 
 	if err := app.Run(":3000"); err != nil {
 		panic(err)
@@ -135,27 +135,23 @@ users := &grove.ModuleDef{
     Name:    "users",
     Imports: []*grove.ModuleDef{auth.AuthModule}, // built first, exactly once
     Providers: []grove.Provider{
-        grove.Provide0(di.Singleton, NewUsersService),
+        grove.Singleton(NewUsersService),
     },
     // Isolated: true, // opt in per module (or app.EnableModuleIsolation())
     // Exports: []string{di.KeyFor[*UsersService]()}, // visible to importers
     Build: grove.Build(NewUsersController, func(ctrl *UsersController) grove.ControllerDef {
-        return grove.ControllerDef{
-            Prefix: "/users",
-            Tags:   []string{"users"},
-            Endpoints: []grove.Endpoint{
-                grove.GET("", ctrl.List,
-                    grove.WithSummary("List users"),
-                    grove.WithResponses(map[int]string{200: "users"})),
-                grove.GET("/{id}", ctrl.Get, grove.WithSummary("Get user")),
-                grove.POST("", ctrl.Create,
-                    grove.Use(fauth.RequireRole("admin")),
-                    grove.WithSummary("Create user (admin)")),
-            },
-        }
+        return grove.Routes("/users",
+            grove.GET("", ctrl.List,
+                grove.WithSummary("List users"),
+                grove.WithResponses(map[int]string{200: "users"})),
+            grove.GET("/{id}", ctrl.Get, grove.WithSummary("Get user")),
+            grove.POST("", ctrl.Create,
+                grove.Use(fauth.RequireRole("admin")),
+                grove.WithSummary("Create user (admin)")),
+        ).WithTags("users")
     }),
 }
-app.MustRegister(users.AsModule())
+app.MustRegisterDefs(users)
 ```
 
 `grove.Build` wires the controller with constructor injection and mounts
@@ -383,7 +379,7 @@ db := &grove.ModuleDef{
         return nil
     },
 }
-app.MustRegister(db.AsModule())
+app.MustRegisterDefs(db)
 ```
 
 `OnModuleInit` / `OnApplicationBootstrap` run imports-first; `OnModuleDestroy`
