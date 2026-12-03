@@ -228,35 +228,30 @@ package %[1]s
 
 import (
 	grove "github.com/brandonbert8/grove/packages/core"
-	"github.com/brandonbert8/grove/packages/di"
 	"github.com/brandonbert8/grove/packages/openapi"
 )
 
 // Module wires the %[1]s providers and controller. Register it with
-// app.MustRegister(%[1]s.Module.AsModule()).
+// app.MustRegisterDefs(%[1]s.Module).
 var Module = &grove.ModuleDef{
 	Name: "%[1]s",
 	Providers: []grove.Provider{
-		grove.Provide0(di.Singleton, New%[2]sService),
+		grove.Singleton(New%[2]sService),
 		// grove:providers
 	},
 	Build: grove.Build(New%[2]sController, func(ctrl *%[2]sController) grove.ControllerDef {
-		return grove.ControllerDef{
-			Prefix: "/%[1]s",
-			Tags:   []string{"%[1]s"},
-			Endpoints: []grove.Endpoint{
-				// Empty paths mount exactly at the prefix: GET/POST /%[1]s.
-				// Request/response schemas derive from the DTO types.
-				grove.GET("", ctrl.List,
-					grove.WithSummary("List %[1]s"),
-					openapi.WithResponse[[]string](200, "items")),
-				grove.POST("", grove.HandleBody(ctrl.Create, 201),
-					grove.WithSummary("Create %[1]s"),
-					openapi.WithBody[CreateInput](),
-					openapi.WithResponse[map[string]string](201, "created item")),
-				// grove:endpoints
-			},
-		}
+		// Empty paths mount exactly at the prefix: GET/POST /%[1]s.
+		// Request/response schemas derive from the DTO types.
+		return grove.Routes("/%[1]s",
+			grove.GET("", ctrl.List,
+				grove.WithSummary("List %[1]s"),
+				openapi.WithResponse[[]string](200, "items")),
+			grove.POST("", grove.HandleBody(ctrl.Create, 201),
+				grove.WithSummary("Create %[1]s"),
+				openapi.WithBody[CreateInput](),
+				openapi.WithResponse[map[string]string](201, "created item")),
+			// grove:endpoints
+		).WithTags("%[1]s")
 	}),
 }
 `, name, t)

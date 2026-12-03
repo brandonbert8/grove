@@ -179,8 +179,11 @@ func TestGenerateModuleRegistersInMain(t *testing.T) {
 	if !strings.Contains(src, `"demo/modules/billing"`) {
 		t.Fatalf("main.go must import the module:\n%s", src)
 	}
-	if !strings.Contains(src, "billing.Module.AsModule()") {
+	if !strings.Contains(src, "billing.Module,") {
 		t.Fatalf("main.go must register the module:\n%s", src)
+	}
+	if !strings.Contains(src, "MustRegisterDefs") {
+		t.Fatalf("main.go must use MustRegisterDefs:\n%s", src)
 	}
 	if err := checkGoSyntax(filepath.Join(base, "main.go")); err != nil {
 		t.Fatalf("patched main.go must parse: %v", err)

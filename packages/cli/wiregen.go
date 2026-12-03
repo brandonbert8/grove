@@ -38,7 +38,13 @@ func WireEmit(dir string) (files []string, notices []string, err error) {
 	seen := map[string]bool{}
 	byDir := map[string][]string{}
 	err = filepath.Walk(dir, func(path string, info os.FileInfo, werr error) error {
-		if werr != nil || info.IsDir() {
+		if werr != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			if shouldSkipScanDir(dir, path, info.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") ||
@@ -190,13 +196,20 @@ func renderWireFile(pkg string, ctors []ctor) (string, []string) {
 			notices = append(notices, c.skip)
 			continue
 		}
-		_, _ = fmt.Fprintf(&b, "\n// %s wires %s with static constructor calls (replaces grove.Wire).\n", "Wire"+strings.TrimPrefix(c.name, "New"), c.name)
-		_, _ = fmt.Fprintf(&b, "func %s(c *di.Container) (%s, error) {\n", "Wire"+strings.TrimPrefix(c.name, "New"), c.ret)
+		wireName := "Wire" + strings.TrimPrefix(c.name, "New")
+		_, _ = fmt.Fprintf(&b, "\n// %s wires %s with static constructor calls (replaces grove.Wire).\n", wireName, c.name)
+		_, _ = fmt.Fprintf(&b, "func %s(c *di.Container) (%s, error) {\n", wireName, c.ret)
 		args := make([]string, 0, len(c.params))
+		// A zero value works for pointer AND value return types; `nil`
+		// would not compile for constructors returning T instead of *T.
+		// Only needed when params can fail to resolve.
+		if len(c.params) > 0 {
+			_, _ = fmt.Fprintf(&b, "\tvar zero %s\n", c.ret)
+		}
 		for i, p := range c.params {
 			arg := fmt.Sprintf("d%d", i)
 			_, _ = fmt.Fprintf(&b, "\t%s, err := di.ResolveAs[%s](c)\n", arg, p)
-			_, _ = fmt.Fprintf(&b, "\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+			_, _ = fmt.Fprintf(&b, "\tif err != nil {\n\t\treturn zero, err\n\t}\n")
 			args = append(args, arg)
 		}
 		_, _ = fmt.Fprintf(&b, "\treturn %s(%s), nil\n}\n", c.name, strings.Join(args, ", "))

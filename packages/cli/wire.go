@@ -31,15 +31,23 @@ func registerMainGo(root, modPath, name string) (*ui.FileChange, string) {
 	mainPath := filepath.Join(root, "main.go")
 	data, err := os.ReadFile(mainPath)
 	if err != nil {
-		return nil, fmt.Sprintf("add %s.Module.AsModule() to main() imports and MustRegister manually", name)
+		return nil, fmt.Sprintf("add %s.Module to main() imports and MustRegisterDefs manually", name)
 	}
 	src := string(data)
-	ref := name + ".Module.AsModule()"
+	// New scaffolds register ModuleDefs directly; older generated projects
+	// still use the AsModule adapter. Follow whichever shape main.go has.
+	defsMode := strings.Contains(src, "MustRegisterDefs(")
+	ref := name + ".Module"
+	registerCall := "MustRegisterDefs"
+	if !defsMode {
+		ref += ".AsModule()"
+		registerCall = "MustRegister"
+	}
 	if strings.Contains(src, ref) {
 		return nil, ""
 	}
 	if strings.Count(src, modulesAnchor) != 1 || strings.Count(src, importsAnchor) != 1 {
-		return nil, fmt.Sprintf("main.go is not in generated shape: add %q to imports and %s to MustRegister manually", modPath+"/modules/"+name, ref)
+		return nil, fmt.Sprintf("main.go is not in generated shape: add %q to imports and %s to %s manually", modPath+"/modules/"+name, ref, registerCall)
 	}
 	patched := strings.Replace(src,
 		importsAnchor, "\t"+strconv.Quote(modPath+"/modules/"+name)+"\n"+importsAnchor, 1)
@@ -68,10 +76,16 @@ func wireService(target, name string) (*ui.FileChange, string) {
 	if strings.Contains(src, ctor) {
 		return nil, ""
 	}
-	if strings.Count(src, providersAnchor) != 1 {
-		return nil, fmt.Sprintf("module.go is not in generated shape: add grove.Provide0(di.Singleton, %s) to Providers manually", ctor)
+	// New scaffolds use grove.Singleton; keep patching older generated
+	// modules with their existing Provide0 shape (they still import di).
+	line := "\t\tgrove.Singleton(" + ctor + "),\n"
+	if strings.Contains(src, `"github.com/brandonbert8/grove/packages/di"`) {
+		line = "\t\tgrove.Provide0(di.Singleton, " + ctor + "),\n"
 	}
-	line := "\t\tgrove.Provide0(di.Singleton, " + ctor + "),\n"
+	if strings.Count(src, providersAnchor) != 1 {
+		hint := strings.TrimSpace(line)
+		return nil, fmt.Sprintf("module.go is not in generated shape: add %s to Providers manually", hint)
+	}
 	patched := strings.Replace(src, providersAnchor, line+providersAnchor, 1)
 	if err := os.WriteFile(p, []byte(patched), 0o644); err != nil {
 		return nil, fmt.Sprintf("module.go patch failed: %v — add %s to Providers manually", err, ctor)

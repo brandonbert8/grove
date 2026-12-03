@@ -223,9 +223,9 @@ func main() {
 	// Opt into NestJS-style module encapsulation (default in v1):
 	// app.EnableModuleIsolation()
 	app.SetGlobalPrefix("/v1", "/healthz", "/openapi.json")
-	app.MustRegister(
-		hello.Module.AsModule(),
-		grove.HealthModule("").AsModule(),
+	app.MustRegisterDefs(
+		hello.Module,
+		grove.HealthModule(""),
 		// grove:modules
 	)
 	if err := app.VerifyExports(); err != nil {
@@ -276,26 +276,19 @@ func scaffoldHelloModule() string {
 	return `// Package hello is an example Grove module.
 package hello
 
-import (
-	grove "github.com/brandonbert8/grove/packages/core"
-	"github.com/brandonbert8/grove/packages/di"
-)
+import grove "github.com/brandonbert8/grove/packages/core"
 
 // Module wires the hello service and controller.
 var Module = &grove.ModuleDef{
 	Name: "hello",
 	Providers: []grove.Provider{
-		grove.Provide0(di.Singleton, NewService),
+		grove.Singleton(NewService),
 	},
 	Build: grove.Build(NewController, func(ctrl *Controller) grove.ControllerDef {
-		return grove.ControllerDef{
-			Prefix: "/hello",
-			Tags:   []string{"hello"},
-			Endpoints: []grove.Endpoint{
-				// Empty path mounts exactly at the prefix: GET /hello.
-				grove.GET("", ctrl.Greet, grove.WithSummary("Greet")),
-			},
-		}
+		// Empty path mounts exactly at the prefix: GET /hello.
+		return grove.Routes("/hello",
+			grove.GET("", ctrl.Greet, grove.WithSummary("Greet")),
+		).WithTags("hello")
 	}),
 }
 `

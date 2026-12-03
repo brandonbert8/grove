@@ -128,7 +128,7 @@ func TestGenerateServicePatchesProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	stripped := strings.Replace(string(data),
-		"\t\tgrove.Provide0(di.Singleton, NewBillingService),\n", "", 1)
+		"\t\tgrove.Singleton(NewBillingService),\n", "", 1)
 	if stripped == string(data) {
 		t.Fatal("fixture: provider line not found")
 	}
@@ -156,7 +156,7 @@ func TestGenerateServicePatchesProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(patched), "grove.Provide0(di.Singleton, NewBillingService),"); n != 1 {
+	if n := strings.Count(string(patched), "grove.Singleton(NewBillingService),"); n != 1 {
 		t.Fatalf("provider line count = %d, want 1:\n%s", n, patched)
 	}
 	if !strings.Contains(string(patched), "// grove:providers") {
@@ -323,5 +323,41 @@ func TestWireEmit(t *testing.T) {
 	}
 	if err := checkGoSyntax(files[0]); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWireEmitValueReturns(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"modules/value/service.go": `package value
+
+type Service struct{}
+
+func NewService() Service { return Service{} }
+
+func NewServiceWith(dep *Service) Service { return *dep }
+`,
+	})
+	files, notices, err := WireEmit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("files = %v notices = %v, want 1 wire_gen.go", files, notices)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "var zero Service") != 1 {
+		// Only the constructor with params needs a zero value; emitting it
+		// for a zero-arg constructor would be an unused variable.
+		t.Fatalf("expected exactly one zero value declaration, got:\n%s", data)
+	}
+	if !strings.Contains(string(data), "return zero, err") {
+		t.Fatalf("error path must return zero, got:\n%s", data)
+	}
+	if err := checkGoSyntax(files[0]); err != nil {
+		t.Fatalf("generated wire_gen.go is invalid: %v\n%s", err, data)
 	}
 }

@@ -33,6 +33,15 @@ type GraphResult struct {
 	Notices []string      `json:"-"`
 }
 
+// defKey scopes a definition name to its declaring package. Without it,
+// every `var Module = &grove.ModuleDef{...}` in a project collides and
+// the graph reports bogus "ambiguous" variables plus phantom nodes such
+// as "users.Module".
+type defKey struct {
+	pkg  string
+	name string
+}
+
 // Graph scans a Grove project for `*grove.ModuleDef` literals and builds
 // a module import graph. It is intentionally source-level and
 // conservative: modules created dynamically at runtime (factory
@@ -42,16 +51,25 @@ func Graph(dir string) (GraphResult, error) {
 	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
 		return GraphResult{}, fmt.Errorf("no go.mod in %s", dir)
 	}
+	_, modulePath, err := findModuleRoot(dir)
+	if err != nil {
+		return GraphResult{}, err
+	}
 
 	fset := token.NewFileSet()
 	type parsedFile struct {
-		path string
-		file *ast.File
+		path    string
+		pkgPath string
+		file    *ast.File
+		aliases map[string]string
 	}
 	var files []parsedFile
 	_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			if info != nil && info.IsDir() && skipGraphDir(info.Name()) {
+		if err != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			if shouldSkipScanDir(dir, path, info.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -63,13 +81,27 @@ func Graph(dir string) (GraphResult, error) {
 		if err != nil {
 			return nil
 		}
-		files = append(files, parsedFile{path: path, file: src})
+		files = append(files, parsedFile{
+			path:    path,
+			pkgPath: importPathFor(dir, modulePath, path),
+			file:    src,
+		})
 		return nil
 	})
+	// Resolve import aliases after the walk: a package's declared name may
+	// differ from its directory or import path, and large projects use
+	// aliases (v1 "…/users", v2 "…/users") to keep references unambiguous.
+	pkgNames := make(map[string]string, len(files))
+	for _, pf := range files {
+		pkgNames[pf.pkgPath] = pf.file.Name.Name
+	}
+	for i := range files {
+		files[i].aliases = importAliases(files[i].file, pkgNames)
+	}
 
-	// First pass: variable/function name -> module name.
-	defs := make(map[string]string)
-	ambiguous := make(map[string]bool)
+	// First pass: (package, variable/function name) -> module name.
+	defs := make(map[defKey]string)
+	ambiguous := make(map[defKey]bool)
 	modules := make(map[string]*GraphModule)
 	var order []string
 
@@ -86,7 +118,7 @@ func Graph(dir string) (GraphResult, error) {
 		return m
 	}
 
-	recordDef := func(varName, moduleName string, global bool) {
+	recordDef := func(pkg, varName, moduleName string, global bool) {
 		if moduleName == "" {
 			return
 		}
@@ -95,14 +127,16 @@ func Graph(dir string) (GraphResult, error) {
 		if varName == "" {
 			return
 		}
-		if prev, ok := defs[varName]; ok && prev != moduleName {
-			ambiguous[varName] = true
+		key := defKey{pkg: pkg, name: varName}
+		if prev, ok := defs[key]; ok && prev != moduleName {
+			ambiguous[key] = true
 			return
 		}
-		defs[varName] = moduleName
+		defs[key] = moduleName
 	}
 
 	for _, pf := range files {
+		pkg := pf.pkgPath
 		ast.Inspect(pf.file, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.ValueSpec:
@@ -113,7 +147,7 @@ func Graph(dir string) (GraphResult, error) {
 					}
 					name, global := moduleDefMeta(lit)
 					for _, id := range node.Names {
-						recordDef(id.Name, name, global)
+						recordDef(pkg, id.Name, name, global)
 					}
 				}
 			case *ast.AssignStmt:
@@ -124,7 +158,7 @@ func Graph(dir string) (GraphResult, error) {
 					}
 					name, global := moduleDefMeta(lit)
 					if id, ok := node.Lhs[i].(*ast.Ident); ok {
-						recordDef(id.Name, name, global)
+						recordDef(pkg, id.Name, name, global)
 					}
 				}
 			case *ast.FuncDecl:
@@ -135,7 +169,7 @@ func Graph(dir string) (GraphResult, error) {
 					return true
 				}
 				if name, global := firstReturnedModule(node.Body); name != "" {
-					recordDef(node.Name.Name, name, global)
+					recordDef(pkg, node.Name.Name, name, global)
 				}
 			}
 			return true
@@ -144,6 +178,7 @@ func Graph(dir string) (GraphResult, error) {
 
 	// Second pass: resolve Imports fields into edges.
 	for _, pf := range files {
+		pkg := pf.pkgPath
 		ast.Inspect(pf.file, func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok || !isModuleDefType(lit.Type) {
@@ -154,7 +189,7 @@ func Graph(dir string) (GraphResult, error) {
 				return true
 			}
 			for _, imp := range moduleImports(lit) {
-				target := resolveModuleRef(imp, defs, ambiguous)
+				target := resolveModuleRef(imp, pkg, pf.aliases, defs, ambiguous)
 				if target == "" {
 					continue
 				}
@@ -180,7 +215,7 @@ func Graph(dir string) (GraphResult, error) {
 				return true
 			}
 			for _, arg := range call.Args {
-				if name := resolveModuleRef(arg, defs, ambiguous); name != "" {
+				if name := resolveModuleRef(arg, pkg, pf.aliases, defs, ambiguous); name != "" {
 					addModule(name)
 				}
 			}
@@ -216,13 +251,54 @@ func Graph(dir string) (GraphResult, error) {
 	}
 	if len(ambiguous) > 0 {
 		names := make([]string, 0, len(ambiguous))
-		for n := range ambiguous {
-			names = append(names, n)
+		for k := range ambiguous {
+			names = append(names, k.pkg+"."+k.name)
 		}
 		sort.Strings(names)
 		res.Notices = append(res.Notices, "ambiguous module variables: "+strings.Join(names, ", "))
 	}
 	return res, nil
+}
+
+// importPathFor returns the module import path of the package that owns
+// file (module root itself yields the module path).
+func importPathFor(root, modulePath, file string) string {
+	rel, err := filepath.Rel(root, filepath.Dir(file))
+	if err != nil || rel == "." {
+		return modulePath
+	}
+	return modulePath + "/" + filepath.ToSlash(rel)
+}
+
+// importAliases maps each import identifier used in file to its import
+// path. Unaliased imports use the imported package's declared name when
+// the project defines it, falling back to the path base.
+func importAliases(file *ast.File, pkgNames map[string]string) map[string]string {
+	aliases := make(map[string]string, len(file.Imports))
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || path == "" {
+			continue
+		}
+		var alias string
+		switch {
+		case spec.Name != nil:
+			alias = spec.Name.Name
+		case pkgNames[path] != "":
+			alias = pkgNames[path]
+		default:
+			if i := strings.LastIndexByte(path, '/'); i >= 0 {
+				alias = path[i+1:]
+			} else {
+				alias = path
+			}
+		}
+		if alias == "" || alias == "_" || alias == "." {
+			continue
+		}
+		aliases[alias] = path
+	}
+	return aliases
 }
 
 // skipGraphDir filters generated/vendor directories.
@@ -303,27 +379,43 @@ func moduleImports(lit *ast.CompositeLit) []ast.Expr {
 	return nil
 }
 
-// resolveModuleRef maps an import expression to a module name.
-func resolveModuleRef(expr ast.Expr, defs map[string]string, ambiguous map[string]bool) string {
+// resolveModuleRef maps an import expression to a module name. pkg is the
+// import path of the file doing the reference and aliases maps its import
+// identifiers to import paths, so `u "…/modules/users"` and
+// `v2users "…/v2/users"` resolve to the right ModuleDef even when both
+// packages declare `Module`. Bare identifiers resolve within pkg.
+func resolveModuleRef(expr ast.Expr, pkg string, aliases map[string]string, defs map[defKey]string, ambiguous map[defKey]bool) string {
 	switch e := expr.(type) {
 	case *ast.UnaryExpr:
-		return resolveModuleRef(e.X, defs, ambiguous)
+		return resolveModuleRef(e.X, pkg, aliases, defs, ambiguous)
 	case *ast.SelectorExpr:
 		if e.Sel == nil {
 			return ""
 		}
-		if name, ok := defs[e.Sel.Name]; ok && !ambiguous[e.Sel.Name] {
-			return name
+		if id, ok := e.X.(*ast.Ident); ok {
+			if imp, ok := aliases[id.Name]; ok {
+				key := defKey{pkg: imp, name: e.Sel.Name}
+				if name, ok := defs[key]; ok && !ambiguous[key] {
+					return name
+				}
+			}
+			// Fallback for analyzers that lack import metadata: treat
+			// the qualifier as a package name.
+			key := defKey{pkg: id.Name, name: e.Sel.Name}
+			if name, ok := defs[key]; ok && !ambiguous[key] {
+				return name
+			}
 		}
 		return selectorName(e)
 	case *ast.Ident:
-		if name, ok := defs[e.Name]; ok && !ambiguous[e.Name] {
+		key := defKey{pkg: pkg, name: e.Name}
+		if name, ok := defs[key]; ok && !ambiguous[key] {
 			return name
 		}
 		return e.Name
 	case *ast.CallExpr:
 		if sel, ok := e.Fun.(*ast.SelectorExpr); ok && sel.Sel != nil && sel.Sel.Name == "AsModule" {
-			return resolveModuleRef(sel.X, defs, ambiguous)
+			return resolveModuleRef(sel.X, pkg, aliases, defs, ambiguous)
 		}
 		return callModuleName(e)
 	case *ast.CompositeLit:
@@ -346,9 +438,17 @@ func isRegisterCall(fn ast.Expr) bool {
 		if !ok || (id.Name != "app" && id.Name != "application") {
 			return false
 		}
-		return f.Sel != nil && (f.Sel.Name == "Register" || f.Sel.Name == "MustRegister")
+		return f.Sel != nil && isRegisterName(f.Sel.Name)
 	case *ast.Ident:
-		return f.Name == "Register" || f.Name == "MustRegister"
+		return isRegisterName(f.Name)
+	}
+	return false
+}
+
+func isRegisterName(name string) bool {
+	switch name {
+	case "Register", "MustRegister", "RegisterDefs", "MustRegisterDefs":
+		return true
 	}
 	return false
 }

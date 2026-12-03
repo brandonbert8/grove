@@ -59,7 +59,7 @@ func Routes(dir string) (RoutesResult, error) {
 			return nil
 		}
 		if info.IsDir() {
-			if skipGraphDir(info.Name()) {
+			if shouldSkipScanDir(dir, path, info.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -74,6 +74,22 @@ func Routes(dir string) (RoutesResult, error) {
 		rel, rerr := filepath.Rel(dir, path)
 		if rerr != nil {
 			rel = path
+		}
+		addEndpoints := func(prefix, controllerVersion string, elts []ast.Expr) {
+			for _, elt := range elts {
+				entry, ok := routeFromEndpoint(elt)
+				if !ok {
+					skipped++
+					continue
+				}
+				if entry.Version == "" {
+					entry.Version = controllerVersion
+				}
+				entry.Path = joinRoutePath(prefix, entry.Path)
+				entry.File = filepath.ToSlash(rel)
+				entry.Line = fset.Position(elt.Pos()).Line
+				res.Routes = append(res.Routes, entry)
+			}
 		}
 		addController := func(lit *ast.CompositeLit) {
 			controllerCount++
@@ -95,22 +111,28 @@ func Routes(dir string) (RoutesResult, error) {
 			if endpoints == nil {
 				return
 			}
-			for _, elt := range endpoints.Elts {
-				entry, ok := routeFromEndpoint(elt)
-				if !ok {
-					skipped++
-					continue
-				}
-				if entry.Version == "" {
-					entry.Version = controllerVersion
-				}
-				entry.Path = joinRoutePath(prefix, entry.Path)
-				entry.File = filepath.ToSlash(rel)
-				entry.Line = fset.Position(elt.Pos()).Line
-				res.Routes = append(res.Routes, entry)
+			addEndpoints(prefix, controllerVersion, endpoints.Elts)
+		}
+		addRoutesCall := func(call *ast.CallExpr) {
+			controllerCount++
+			if len(call.Args) == 0 {
+				skippedPrefixes++
+				return
 			}
+			prefix, ok := stringExpr(call.Args[0])
+			if !ok {
+				// Routes(computedPrefix, ...) is not visible to this
+				// source scanner.
+				skippedPrefixes++
+				return
+			}
+			addEndpoints(prefix, "", call.Args[1:])
 		}
 		ast.Inspect(src, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && isRoutesCall(call.Fun) {
+				addRoutesCall(call)
+				return true
+			}
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -146,7 +168,7 @@ func Routes(dir string) (RoutesResult, error) {
 		return res.Routes[i].Line < res.Routes[j].Line
 	})
 	if controllerCount == 0 {
-		res.Notices = append(res.Notices, "no *grove.ControllerDef literals found (routes built dynamically are not visible)")
+		res.Notices = append(res.Notices, "no *grove.ControllerDef literals or grove.Routes tables found (routes built dynamically are not visible)")
 	}
 	if skippedPrefixes > 0 {
 		res.Notices = append(res.Notices, fmt.Sprintf("%d controller(s) with non-literal prefixes skipped", skippedPrefixes))
@@ -279,6 +301,20 @@ func handlerName(expr ast.Expr) string {
 		return "func"
 	}
 	return ""
+}
+
+// isRoutesCall reports whether fn is grove.Routes / core.Routes (or the
+// bare Routes form), the value constructor that replaces ControllerDef
+// literals in hand-written code.
+func isRoutesCall(fn ast.Expr) bool {
+	switch f := fn.(type) {
+	case *ast.Ident:
+		return f.Name == "Routes"
+	case *ast.SelectorExpr:
+		id, ok := f.X.(*ast.Ident)
+		return ok && (id.Name == "grove" || id.Name == "core") && f.Sel != nil && f.Sel.Name == "Routes"
+	}
+	return false
 }
 
 func isControllerDefType(expr ast.Expr) bool {

@@ -277,3 +277,41 @@ func TestJoinRoutePath(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutesRecognizesRoutesBuilder(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"modules/billing/controller.go": `package billing
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+func controller() grove.ControllerDef {
+	return grove.Routes("/billing",
+		grove.GET("", ctrl.List, grove.WithSummary("List billing")),
+		grove.POST("", grove.HandleBody(ctrl.Create, 201), grove.WithSummary("Create billing")),
+	).WithTags("billing")
+}
+`,
+	})
+	res, err := Routes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Notices) != 0 {
+		t.Fatalf("notices = %v", res.Notices)
+	}
+	want := []RouteEntry{
+		{Method: "GET", Path: "/billing", Handler: "ctrl.List", Summary: "List billing", File: "modules/billing/controller.go"},
+		{Method: "POST", Path: "/billing", Handler: "ctrl.Create", Summary: "Create billing", File: "modules/billing/controller.go"},
+	}
+	if len(res.Routes) != len(want) {
+		t.Fatalf("routes = %+v, want %d", res.Routes, len(want))
+	}
+	for i, w := range want {
+		got := res.Routes[i]
+		if got.Method != w.Method || got.Path != w.Path || got.Handler != w.Handler ||
+			got.Summary != w.Summary || got.File != w.File {
+			t.Fatalf("route[%d] = %+v, want %+v", i, got, w)
+		}
+	}
+}

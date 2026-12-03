@@ -181,3 +181,254 @@ var routes = grove.GET("/users", nil)
 		t.Fatalf("output:\n%s", stdout)
 	}
 }
+
+func TestGraphPackageScopedModuleVars(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"main.go": `package main
+
+import (
+	grove "github.com/brandonbert8/grove/packages/core"
+	"example.com/demo/modules/billing"
+	"example.com/demo/modules/users"
+)
+
+func main() {
+	app := grove.New()
+	app.MustRegister(users.Module.AsModule(), billing.Module.AsModule())
+}
+`,
+		"modules/users/module.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "users"}
+`,
+		"modules/billing/module.go": `package billing
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "billing"}
+`,
+	})
+
+	res, err := Graph(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range res.Modules {
+		names = append(names, m.Name)
+	}
+	if got, want := strings.Join(names, ","), "billing,users"; got != want {
+		t.Fatalf("modules = %v, want %s (phantom/ambiguous nodes leaked)", names, want)
+	}
+	for _, n := range res.Notices {
+		if strings.Contains(n, "ambiguous") {
+			t.Fatalf("unexpected ambiguity notice: %v", res.Notices)
+		}
+	}
+}
+
+func TestScansSkipVendorAndHiddenDirs(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"vendor/evil/controller.go": `package evil
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var routes = grove.GET("/evil", nil)
+`,
+		"vendor/evil/module.go": `package evil
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{
+	Name:      "evil",
+	Providers: []grove.Provider{grove.Provide0(0, nil)},
+}
+`,
+	})
+
+	lintRes, err := Lint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lintRes.Warnings) != 0 {
+		t.Fatalf("lint scanned vendor: %v", lintRes.Warnings)
+	}
+
+	wireRes, err := WireCheck(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wireRes.Providers != 0 {
+		t.Fatalf("wire counted vendor providers: %d", wireRes.Providers)
+	}
+}
+
+func TestLintDocsCoveragePerPackage(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"modules/users/module.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{
+	Name: "users",
+	Build: grove.Build(nil, func(*struct{}) grove.ControllerDef {
+		return grove.ControllerDef{
+			Prefix: "/users",
+			Endpoints: []grove.Endpoint{
+				grove.GET("", nil, grove.WithOperation("List users", map[int]string{200: "users"})),
+			},
+		}
+	}),
+}
+`,
+		"modules/users/controller.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var _ grove.BodyHandler[int]
+`,
+	})
+
+	res, err := Lint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("docs in module.go must cover controller.go, got %v", res.Warnings)
+	}
+
+	dir2 := setupProject(t)
+	writeGraphFixture(t, dir2, map[string]string{
+		"modules/orders/controller.go": `package orders
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var routes = grove.GET("/orders", nil)
+`,
+	})
+	res2, err := Lint(dir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res2.Warnings) == 0 || !strings.Contains(strings.Join(res2.Warnings, "\n"), "grove.WithSummary") {
+		t.Fatalf("undocumented controller must warn, got %v", res2.Warnings)
+	}
+}
+
+func TestGraphResolvesAliasedImports(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"main.go": `package main
+
+import (
+	grove "github.com/brandonbert8/grove/packages/core"
+	"example.com/demo/modules/billing"
+	u1 "example.com/demo/modules/v1/users"
+	u2 "example.com/demo/modules/v2/users"
+)
+
+func main() {
+	app := grove.New()
+	app.MustRegister(billing.Module.AsModule(), u1.Module.AsModule(), u2.Module.AsModule())
+}
+`,
+		"modules/billing/module.go": `package billing
+
+import (
+	grove "github.com/brandonbert8/grove/packages/core"
+	u1 "example.com/demo/modules/v1/users"
+)
+
+var Module = &grove.ModuleDef{
+	Name:    "billing",
+	Imports: []*grove.ModuleDef{u1.Module},
+}
+`,
+		"modules/v1/users/module.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "users.v1"}
+`,
+		"modules/v2/users/module.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "users.v2"}
+`,
+	})
+
+	res, err := Graph(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range res.Modules {
+		names = append(names, m.Name)
+	}
+	if got, want := strings.Join(names, ","), "billing,users.v1,users.v2"; got != want {
+		t.Fatalf("modules = %v, want %s", names, want)
+	}
+	wantEdge := GraphEdge{From: "billing", To: "users.v1"}
+	found := false
+	for _, e := range res.Edges {
+		if e == wantEdge {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("edges = %+v, want billing -> users.v1", res.Edges)
+	}
+	for _, n := range res.Notices {
+		if strings.Contains(n, "ambiguous") || strings.Contains(n, ".Module") {
+			t.Fatalf("unexpected notice: %v", res.Notices)
+		}
+	}
+}
+
+func TestGraphRecognizesMustRegisterDefs(t *testing.T) {
+	dir := setupProject(t)
+	writeGraphFixture(t, dir, map[string]string{
+		"main.go": `package main
+
+import (
+	grove "github.com/brandonbert8/grove/packages/core"
+	"example.com/demo/modules/billing"
+	"example.com/demo/modules/users"
+)
+
+func main() {
+	app := grove.New()
+	app.MustRegisterDefs(users.Module, billing.Module)
+}
+`,
+		"modules/users/module.go": `package users
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "users"}
+`,
+		"modules/billing/module.go": `package billing
+
+import grove "github.com/brandonbert8/grove/packages/core"
+
+var Module = &grove.ModuleDef{Name: "billing"}
+`,
+	})
+	res, err := Graph(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range res.Modules {
+		names = append(names, m.Name)
+	}
+	if got, want := strings.Join(names, ","), "billing,users"; got != want {
+		t.Fatalf("modules = %v, want %s", names, want)
+	}
+}
