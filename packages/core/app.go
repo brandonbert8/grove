@@ -433,6 +433,32 @@ func (a *App) MustRegister(mods ...Module) {
 	}
 }
 
+// RegisterDefs registers ModuleDefs directly, so application code does not
+// need the AsModule adapter:
+//
+//	app.MustRegisterDefs(users.UsersModule, grove.HealthModule(""))
+//
+// It is equivalent to app.Register with each def.AsModule() and keeps the
+// same ordering, dedupe, and error behavior. Nil definitions are skipped.
+func (a *App) RegisterDefs(defs ...*ModuleDef) error {
+	mods := make([]Module, 0, len(defs))
+	for _, d := range defs {
+		if d == nil {
+			continue
+		}
+		mods = append(mods, d.AsModule())
+	}
+	return a.Register(mods...)
+}
+
+// MustRegisterDefs is like RegisterDefs but panics on error. It is the
+// concise default for main() wiring.
+func (a *App) MustRegisterDefs(defs ...*ModuleDef) {
+	if err := a.RegisterDefs(defs...); err != nil {
+		panic(err)
+	}
+}
+
 // Modules returns the registered modules in registration order.
 func (a *App) Modules() []Module {
 	return append([]Module(nil), a.modules...)

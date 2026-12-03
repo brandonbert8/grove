@@ -11,7 +11,7 @@ import (
 // {"status":"ok"} — the Terminus-style health check, Grove edition.
 // An empty path defaults to "/healthz". Register it like any module:
 //
-//	app.MustRegister(grove.HealthModule("").AsModule())
+//	app.MustRegisterDefs(grove.HealthModule(""))
 func HealthModule(path string) *ModuleDef {
 	if path == "" {
 		path = "/healthz"
@@ -48,9 +48,9 @@ const defaultCheckTimeout = 5 * time.Second
 // per-indicator status — {"status":"ok","checks":{"db":"ok"}} — and
 // 503 when any check fails:
 //
-//	app.MustRegister(grove.HealthModuleWithChecks("", 0, map[string]grove.Check{
+//	app.MustRegisterDefs(grove.HealthModuleWithChecks("", 0, map[string]grove.Check{
 //	    "db": pool.PingContext,
-//	}).AsModule())
+//	}))
 //
 // An empty path defaults to "/healthz"; a non-positive timeout means
 // the 5s default. Indicator failures report "fail" (never raw error

@@ -117,10 +117,12 @@ func ProvideValueAs[I any](value I, deps ...string) Provider {
 	}
 }
 
-// Provide0 builds a Provider from a zero-argument constructor, the common
-// case for services without dependencies:
+// Provide0 builds a Provider from a zero-argument constructor. Prefer the
+// clearer grove.Singleton / grove.Transient shorthands when you do not
+// need an explicit lifetime value:
 //
-//	grove.Provide0(di.Singleton, NewUsersService)
+//	grove.Singleton(NewUsersService)
+//	grove.Provide0(di.Singleton, NewUsersService) // same result
 func Provide0[T any](lifetime di.Lifetime, build func() T, deps ...string) Provider {
 	return Provide(lifetime, func(*di.Container) (T, error) {
 		return build(), nil
@@ -141,6 +143,33 @@ func Provide0Named(name string, lifetime di.Lifetime, build func() any, deps ...
 	return ProvideNamed(name, lifetime, func(*di.Container) (any, error) {
 		return build(), nil
 	}, deps...)
+}
+
+// Singleton builds a singleton Provider from a zero-argument constructor:
+//
+//	Providers: []grove.Provider{
+//	    grove.Singleton(NewUsersService),
+//	}
+//
+// It is shorthand for Provide0(di.Singleton, ctor) and keeps the common
+// case free of the di import and lifetime argument.
+func Singleton[T any](ctor func() T, deps ...string) Provider {
+	return Provide0(di.Singleton, ctor, deps...)
+}
+
+// SingletonErr is Singleton for constructors that return an error.
+func SingletonErr[T any](ctor func() (T, error), deps ...string) Provider {
+	return Provide(di.Singleton, func(*di.Container) (T, error) { return ctor() }, deps...)
+}
+
+// Transient builds a transient Provider from a zero-argument constructor.
+func Transient[T any](ctor func() T, deps ...string) Provider {
+	return Provide0(di.Transient, ctor, deps...)
+}
+
+// TransientErr is Transient for constructors that return an error.
+func TransientErr[T any](ctor func() (T, error), deps ...string) Provider {
+	return Provide(di.Transient, func(*di.Container) (T, error) { return ctor() }, deps...)
 }
 
 // ProvideRequest builds a request-scoped Provider for type T (NestJS
@@ -335,19 +364,21 @@ func (c ControllerDef) register(r router.Router) {
 // registered in several Apps (tests, multiple servers) without leaking
 // dynamic providers or lifecycle hooks between them.
 //
-// Because Go has no decorators, a module is a plain struct. Convert it
-// with AsModule and register it like any other Module:
+// Because Go has no decorators, a module is a plain struct. Register it
+// directly with App.MustRegisterDefs (AsModule remains for legacy code):
 //
 //	users := &grove.ModuleDef{
 //	    Name:    "users",
 //	    Imports: []*grove.ModuleDef{auth},
 //	    Providers: []grove.Provider{
-//	        grove.Provide0(di.Singleton, NewUsersService),
+//	        grove.Singleton(NewUsersService),
 //	    },
 //	    Exports: []string{di.KeyFor[*UsersService]()}, // visible outside
-//	    Controllers: []grove.ControllerDef{usersController},
+//	    Build: grove.Build(NewUsersController, func(ctrl *UsersController) grove.ControllerDef {
+//	        return grove.Routes("/users", grove.GET("", ctrl.List)).WithTags("users")
+//	    }),
 //	}
-//	app.MustRegister(users.AsModule())
+//	app.MustRegisterDefs(users)
 //
 // Imports are built depth-first with dedupe, so shared modules (auth,
 // database) initialize once no matter how many modules import them.

@@ -248,15 +248,12 @@ func MustControllers[T any, C any](r Resolver, ctor func(T) C, define func(C) Co
 //	var UsersModule = &grove.ModuleDef{
 //	    Name: "users",
 //	    Providers: []grove.Provider{
-//	        grove.Provide0(di.Singleton, NewUsersService),
+//	        grove.Singleton(NewUsersService),
 //	    },
 //	    Build: grove.Build(NewUsersController, func(ctrl *UsersController) grove.ControllerDef {
-//	        return grove.ControllerDef{
-//	            Prefix: "/users",
-//	            Endpoints: []grove.Endpoint{
-//	                grove.GET("", ctrl.List),
-//	            },
-//	        }
+//	        return grove.Routes("/users",
+//	            grove.GET("", ctrl.List),
+//	        )
 //	    }),
 //	}
 //
