@@ -26,6 +26,11 @@ type PathHandler[P any] func(c router.Context, p P) (any, error)
 // validated first, then the query.
 type BodyQueryHandler[B any, Q any] func(c router.Context, body B, q Q) (any, error)
 
+// BodyPathHandler is a declarative body+path handler for endpoints that
+// mutate a resource addressed by a path parameter (e.g. PUT /users/{id}):
+// body is decoded + strictly validated first, then the path params.
+type BodyPathHandler[B any, P any] func(c router.Context, body B, p P) (any, error)
+
 // HandleQuery wraps fn with query bind + strict tag validation +
 // dispatch. Malformed values are 400, rule violations are 422 with
 // field details — the same contract as BindQuery. Status defaults to
@@ -115,4 +120,47 @@ func HandleBodyQuery[B any, Q any](fn BodyQueryHandler[B, Q], status int) router
 // (the canonical create-with-options shorthand).
 func HandleBodyQueryCreate[B any, Q any](fn BodyQueryHandler[B, Q]) router.HandlerFunc {
 	return HandleBodyQuery(fn, 201)
+}
+
+// HandleBodyPath wraps fn with body decode + strict validation, then
+// path bind + strict validation, then dispatch. Body errors win (400
+// malformed / 422 violations) before path binding runs. Status defaults
+// to 200 when 0; a nil payload answers NoContent(status).
+//
+// It completes the declarative family for the common update shape
+// (the NestJS `@Body() dto` + `@Param() params` pair):
+//
+//	grove.PUT("/{id}", pipes.HandleBodyPath(ctrl.Update, 200))
+//
+//	type ItemParams struct {
+//	    ID string `path:"id" validate:"required"`
+//	}
+func HandleBodyPath[B any, P any](fn BodyPathHandler[B, P], status int) router.HandlerFunc {
+	if status == 0 {
+		status = 200
+	}
+	return func(c router.Context) error {
+		body, err := Body[B](c)
+		if err != nil {
+			return err
+		}
+		var p P
+		if err := BindPath(c, &p); err != nil {
+			return err
+		}
+		out, err := fn(c, body, p)
+		if err != nil {
+			return err
+		}
+		if out == nil {
+			return c.NoContent(status)
+		}
+		return c.JSON(status, out)
+	}
+}
+
+// HandleBodyPathOK wraps fn with body+path binding + 200 dispatch (the
+// canonical update shorthand, symmetric with HandleBodyCreate).
+func HandleBodyPathOK[B any, P any](fn BodyPathHandler[B, P]) router.HandlerFunc {
+	return HandleBodyPath(fn, 200)
 }

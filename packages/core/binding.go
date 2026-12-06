@@ -66,6 +66,7 @@ func HandleBodyCreate[T any](fn BodyHandler[T]) router.HandlerFunc {
 func HandleBodyOK[T any](fn BodyHandler[T]) router.HandlerFunc {
 	return HandleBody(fn, 200)
 }
+
 // decodeStrictBody is the shared DTO pipeline over the leaf validate
 // package (core cannot import pipes without a cycle): JSON decode with
 // the default cap, then strict tag validation.
