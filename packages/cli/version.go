@@ -15,8 +15,8 @@ import (
 // Version is the fallback CLI version, bumped per release. Real builds
 // override it: -ldflags wins, then go install build metadata.
 //
-//	ldflags: go build -ldflags "-X github.com/brandonbert8/grove/packages/cli.versionOverride=v0.2.0" ./cmd/grove
-const Version = "0.2.0"
+//	ldflags: go build -ldflags "-X github.com/brandonbert8/grove/packages/cli.versionOverride=v1.0.0" ./cmd/grove
+const Version = "1.0.0"
 
 // versionOverride is set at link time for releases (see above).
 var versionOverride string

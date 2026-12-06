@@ -17,6 +17,7 @@ func run(t *testing.T, dir string, args ...string) (string, int) {
 	var out strings.Builder
 	root.SetOut(&out)
 	root.SetErr(&out)
+	root.SetIn(strings.NewReader(""))
 	root.SetArgs(args)
 	code := runRoot(root)
 	return out.String(), code

@@ -218,6 +218,57 @@ func TestGenerateResource(t *testing.T) {
 	}
 }
 
+func TestGenerateResourceCRUD(t *testing.T) {
+	dir := setupProject(t)
+	if _, err := GenerateWithOptions(dir, "resource", "billing", GenerateOptions{CRUD: true}); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(dir, "modules", "billing")
+	for _, f := range []string{"module.go", "service.go", "controller.go", "resource_test.go"} {
+		if _, err := os.Stat(filepath.Join(base, f)); err != nil {
+			t.Fatalf("crud resource must create %s: %v", f, err)
+		}
+	}
+	ctrl, _ := os.ReadFile(filepath.Join(base, "controller.go"))
+	for _, want := range []string{
+		"func (c *BillingController) Get",
+		"func (c *BillingController) Create",
+		"func (c *BillingController) Update",
+		"func (c *BillingController) Delete",
+		"type ItemParams struct",
+	} {
+		if !strings.Contains(string(ctrl), want) {
+			t.Fatalf("controller missing %q:\n%s", want, ctrl)
+		}
+	}
+	mod, _ := os.ReadFile(filepath.Join(base, "module.go"))
+	for _, want := range []string{
+		"pipes.HandlePath",
+		"pipes.HandleBodyPath",
+		"grove.HandleBodyCreate",
+		`grove.PUT("/{id}"`,
+		`grove.DELETE("/{id}"`,
+	} {
+		if !strings.Contains(string(mod), want) {
+			t.Fatalf("module missing %q:\n%s", want, mod)
+		}
+	}
+	svc, _ := os.ReadFile(filepath.Join(base, "service.go"))
+	for _, want := range []string{"func (s *BillingService) Get", "Update", "Delete"} {
+		if !strings.Contains(string(svc), want) {
+			t.Fatalf("service missing %q:\n%s", want, svc)
+		}
+	}
+	if err := checkGoSyntax(
+		filepath.Join(base, "module.go"),
+		filepath.Join(base, "service.go"),
+		filepath.Join(base, "controller.go"),
+		filepath.Join(base, "resource_test.go"),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGenerateIdempotentSkip(t *testing.T) {
 	dir := setupProject(t)
 	if _, err := Generate(dir, "module", "billing"); err != nil {

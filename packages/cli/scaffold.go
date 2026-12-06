@@ -21,6 +21,22 @@ func (e *ExistsError) Error() string {
 	return fmt.Sprintf("directory %s already exists", e.Path)
 }
 
+// ScaffoldOptions tunes the generated project. The zero value reproduces
+// the minimal scaffold (port 3000, no docs, no isolation, no .env).
+type ScaffoldOptions struct {
+	// ModulePath overrides the module path derived from name. The
+	// destination directory is still derived from name.
+	ModulePath string
+	// Port is written to .env.example/.env (and used in next steps).
+	Port int
+	// OpenAPI mounts a JSON spec at /openapi.json.
+	OpenAPI bool
+	// Isolation enables NestJS-style module encapsulation.
+	Isolation bool
+	// WriteEnv also writes a ready-to-run .env (gitignored).
+	WriteEnv bool
+}
+
 // Scaffold creates a minimal Grove project returning every file written
 // as CREATE changes (sorted, stable output).
 //
@@ -33,9 +49,22 @@ func (e *ExistsError) Error() string {
 // ResolveGroveVersion). Without force, an existing directory aborts
 // with *ExistsError; --force replaces it.
 func Scaffold(parentDir, name string, force bool, groveVersion string) (string, []ui.FileChange, error) {
+	return ScaffoldWithOptions(parentDir, name, force, groveVersion, ScaffoldOptions{})
+}
+
+// ScaffoldWithOptions is Scaffold plus the wizard's configuration
+// choices (module path, port, docs, isolation).
+func ScaffoldWithOptions(parentDir, name string, force bool, groveVersion string, opts ScaffoldOptions) (string, []ui.FileChange, error) {
 	base, modPath, err := resolveBase(parentDir, name)
 	if err != nil {
 		return "", nil, err
+	}
+	if strings.TrimSpace(opts.ModulePath) != "" {
+		modPath = strings.TrimSpace(opts.ModulePath)
+	}
+	port := opts.Port
+	if port <= 0 {
+		port = 3000
 	}
 	if _, err := os.Stat(base); err == nil {
 		if !force {
@@ -55,16 +84,20 @@ func Scaffold(parentDir, name string, force bool, groveVersion string) (string, 
 		}
 	}
 	modName := filepath.Base(base)
+	env := fmt.Sprintf("PORT=%d\nLOG_LEVEL=info\n", port)
 	files := map[string]string{
 		"go.mod":                      scaffoldGoMod(modPath, groveVersion),
-		"main.go":                     scaffoldMain(modPath),
-		".env.example":                "PORT=3000\nLOG_LEVEL=info\n",
+		"main.go":                     scaffoldMain(modPath, opts),
+		".env.example":                env,
 		".gitignore":                  ".env\n",
 		"modules/hello/module.go":     scaffoldHelloModule(),
 		"modules/hello/service.go":    scaffoldHelloService(),
 		"modules/hello/controller.go": scaffoldHelloController(),
 		"grove.arch.yaml":             scaffoldArchYAML(),
 		"README.md":                   scaffoldREADME(modName),
+	}
+	if opts.WriteEnv {
+		files[".env"] = env
 	}
 	changes, err := writeFilesCollect(base, files)
 	if err != nil {
@@ -185,12 +218,24 @@ require github.com/brandonbert8/grove %s
 
 // scaffoldMain returns main.go for a scaffolded project, importing the
 // hello module through the project's own module path.
-func scaffoldMain(module string) string {
+func scaffoldMain(module string, opts ScaffoldOptions) string {
+	openapiImport := ""
+	openapiMount := ""
+	if opts.OpenAPI {
+		openapiImport = "\n\t\"github.com/brandonbert8/grove/packages/openapi\""
+		openapiMount = fmt.Sprintf("\n\topenapi.Mount(app, \"/openapi.json\", openapi.Info{\n\t\tTitle:   %q,\n\t\tVersion: \"1.0.0\",\n\t})\n", filepath.Base(module))
+	}
+	isolation := "\t// Opt into NestJS-style module encapsulation (default in v1):\n\t// app.EnableModuleIsolation()"
+	if opts.Isolation {
+		isolation = "\t// NestJS-style module encapsulation: modules only see their own\n" +
+			"\t// providers, imports' exports and @Global exports.\n" +
+			"\tapp.EnableModuleIsolation()"
+	}
 	return fmt.Sprintf(`package main
 
 import (
 	grove "github.com/brandonbert8/grove/packages/core"
-	"github.com/brandonbert8/grove/packages/middleware"
+	"github.com/brandonbert8/grove/packages/middleware"%s
 
 	"%s/modules/hello"
 	// grove:imports
@@ -220,8 +265,7 @@ func main() {
 	// setGlobalPrefix).
 	app.EnableStrictProviders()
 	app.EnableExportScoping()
-	// Opt into NestJS-style module encapsulation (default in v1):
-	// app.EnableModuleIsolation()
+%s
 	app.SetGlobalPrefix("/v1", "/healthz", "/openapi.json")
 	app.MustRegisterDefs(
 		hello.Module,
@@ -231,12 +275,12 @@ func main() {
 	if err := app.VerifyExports(); err != nil {
 		panic(err)
 	}
-
+%s
 	if err := app.Listen(); err != nil {
 		panic(err)
 	}
 }
-`, module)
+`, openapiImport, module, isolation, openapiMount)
 }
 
 // scaffoldArchYAML returns a starter architecture contract. Keeping

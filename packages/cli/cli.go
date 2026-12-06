@@ -74,7 +74,7 @@ func NewRootCommand() *cobra.Command {
 		Short:   "A structured backend framework for Go",
 		Long:    "A structured backend framework for Go.\n\nCreate a project, generate modules, and inspect routes without leaving\nthe terminal. The g alias is shorthand for generate.",
 		Version: CLIVersion(),
-		Example: "  grove new api\n  cd api\n  grove dev\n  grove g module users",
+		Example: "  grove new\n  grove new api\n  cd api\n  grove dev\n  grove g module users",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return unknownCommandError(cmd, args[0])
@@ -274,17 +274,29 @@ const helpTemplate = `◆ Grove
 // newNewCommand builds `grove new`.
 func newNewCommand(g *globalOpts) *cobra.Command {
 	var force bool
+	var install bool
+	var start bool
 	var groveVersion string
 	cmd := &cobra.Command{
-		Use:   "new <project>",
+		Use:   "new [project]",
 		Short: "Create a new Grove application",
 		Long: "Create a ready-to-run Grove application with a module, routes\n" +
-			"and docs. The project is created in the current directory.",
-		Example: "  grove new api\n  grove new github.com/acme/api --force",
+			"and docs. Run without a project name for an interactive setup\n" +
+			"(name, module path, port, docs, isolation, install, start).",
+		Example: "  grove new\n  grove new api\n  grove new github.com/acme/api --force\n  grove new api --install --start",
 		Args:    cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := renderer(cmd, g)
-			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			if len(args) == 0 {
+				if stdinIsTerminal(cmd) {
+					return runNewWizard(cmd, r, force, groveVersion)
+				}
+				r.Failure("Missing project name",
+					"Usage: grove new <project>\nExample: grove new my-api",
+					`Run "grove new --help" for details.`)
+				return &exitError{code: 2, err: &UsageError{Msg: "project name required"}}
+			}
+			if strings.TrimSpace(args[0]) == "" {
 				r.Failure("Missing project name",
 					"Usage: grove new <project>\nExample: grove new my-api",
 					`Run "grove new --help" for details.`)
@@ -334,35 +346,56 @@ func newNewCommand(g *globalOpts) *cobra.Command {
 			}
 			r.Verbosef("grove dependency version: %s", gv)
 
+			planned := base
 			base, changes, err := Scaffold(cwd, name, force, gv)
 			if err != nil {
 				var ee *ExistsError
 				if errors.As(err, &ee) {
 					// Raced by a concurrent creation; same message as pre-check.
 					return fail(r, 1, "Could not create project",
-						fmt.Sprintf("Directory %q already exists.", displayPath(cwd, base)),
+						fmt.Sprintf("Directory %q already exists.", displayPath(cwd, planned)),
 						"Choose another project name or remove the directory (or --force).", err)
 				}
 				return fail(r, 1, "Could not create project", err.Error(), "", err)
 			}
 			r.FileChanges(changes)
 			r.Verbosef("project dir: %s", base)
+			if install || start {
+				r.Muted("Installing dependencies (go mod tidy)...")
+				if err := runGo(cmd, base, "mod", "tidy"); err != nil {
+					return fail(r, 1, "Dependency install failed", err.Error(),
+						"Run `go mod tidy` inside the project and retry.", err)
+				}
+				r.Success("Dependencies installed")
+			}
+			if start {
+				r.Muted("Starting dev server at http://localhost:3000 (Ctrl+C to stop)...")
+				if err := runGo(cmd, base, "run", "."); err != nil {
+					return fail(r, 1, "Application exited with an error", err.Error(), "", err)
+				}
+				return nil
+			}
 			r.Success("Project created successfully")
-			r.Section("Next steps:", []string{
-				r.Command("cd " + displayPath(cwd, base)),
-				r.Command("go mod tidy"),
+			steps := []string{r.Command("cd " + displayPath(cwd, base))}
+			if !install {
+				steps = append(steps, r.Command("go mod tidy"))
+			}
+			steps = append(steps,
 				r.Command("grove dev"),
 				"",
-				"→ " + r.URL("http://localhost:3000"),
+				"→ "+r.URL("http://localhost:3000"),
 				"",
 				r.Command("grove g module users"),
 				r.Command("grove routes"),
 				r.Command("grove check"),
-			})
+			)
+			r.Section("Next steps:", steps)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "replace the directory if it exists")
+	cmd.Flags().BoolVar(&install, "install", false, "run go mod tidy after scaffolding")
+	cmd.Flags().BoolVar(&start, "start", false, "install and start the app after scaffolding")
 	cmd.Flags().StringVar(&groveVersion, "grove-version", "", "framework version to require (default: auto-resolve)")
 	return cmd
 }
@@ -376,7 +409,7 @@ func newGenerateCommand(g *globalOpts) *cobra.Command {
 		Short:   "Generate a Grove component",
 		Long: "Generate modules, controllers, services, resources, guards,\n" +
 			"pipes, filters or interceptors from templates.",
-		Example: "  grove generate module users\n  grove g controller users\n  grove g service users\n  grove g resource billing\n  grove g guard jwt\n  grove g pipe lower\n  grove g filter domain\n  grove g interceptor tracing",
+		Example: "  grove generate module users\n  grove g controller users\n  grove g service users\n  grove g resource billing\n  grove g resource billing --crud\n  grove g guard jwt\n  grove g pipe lower\n  grove g filter domain\n  grove g interceptor tracing",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return unknownCommandError(cmd, args[0])
@@ -390,6 +423,7 @@ func newGenerateCommand(g *globalOpts) *cobra.Command {
 	for _, kind := range []string{"module", "controller", "service", "resource", "guard", "pipe", "filter", "interceptor"} {
 		kind := kind
 		example := generateExampleName(kind)
+		var crud bool
 		sub := &cobra.Command{
 			Use:     kind + " <name>",
 			Short:   fmt.Sprintf("Generate %s %s", article(kind), kind),
@@ -409,8 +443,12 @@ func newGenerateCommand(g *globalOpts) *cobra.Command {
 						fmt.Sprintf(`Run "grove g %s --help" for usage.`, kind))
 					return &exitError{code: 2, err: &UsageError{Msg: "too many arguments"}}
 				}
-				return runGenerate(cmd, r, kind, args[0])
+				return runGenerate(cmd, r, kind, args[0], crud)
 			},
+		}
+		if kind == "resource" {
+			sub.Flags().BoolVar(&crud, "crud", false, "generate full CRUD: list, get, create, update and delete")
+			sub.Example = "  grove g resource billing --crud\n  grove generate resource billing"
 		}
 		parent.AddCommand(sub)
 	}
@@ -442,14 +480,14 @@ func generateExampleName(kind string) string {
 }
 
 // runGenerate executes one generator and renders its FileChanges.
-func runGenerate(cmd *cobra.Command, r *ui.Renderer, kind, name string) error {
+func runGenerate(cmd *cobra.Command, r *ui.Renderer, kind, name string, crud bool) error {
 	r.Header(CLIVersion())
-	r.Verbosef("command=generate kind=%s name=%q", kind, name)
+	r.Verbosef("command=generate kind=%s name=%q crud=%v", kind, name, crud)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fail(r, 1, "Could not generate", err.Error(), "", err)
 	}
-	res, err := Generate(cwd, kind, name)
+	res, err := GenerateWithOptions(cwd, kind, name, GenerateOptions{CRUD: crud})
 	if err != nil {
 		var ue *UsageError
 		if errors.As(err, &ue) {

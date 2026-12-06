@@ -71,6 +71,45 @@ func TestScaffoldSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A generated CRUD resource must also compile and pass its smoke
+	// test inside a fresh project, not just parse in isolation.
+	if _, err := GenerateWithOptions(base, "resource", "billing", GenerateOptions{CRUD: true}); err != nil {
+		t.Fatalf("generate crud resource: %v", err)
+	}
+
+	goTool(t, base, "mod", "tidy")
+	goTool(t, base, "vet", "./...")
+	goTool(t, base, "build", "./...")
+	goTool(t, base, "test", "./...")
+}
+
+// TestScaffoldWizardOptionsSmoke compiles the richer project the
+// interactive wizard can produce (OpenAPI mounted, module isolation on,
+// custom port in .env).
+func TestScaffoldWizardOptionsSmoke(t *testing.T) {
+	parent := t.TempDir()
+	base, _, err := ScaffoldWithOptions(parent, "demo", false, "v0.0.0-smoke", ScaffoldOptions{
+		Port:      3001,
+		OpenAPI:   true,
+		Isolation: true,
+		WriteEnv:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, ".env")); err != nil {
+		t.Fatalf("wizard project missing .env: %v", err)
+	}
+
+	gomod, err := os.ReadFile(filepath.Join(base, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod = append(gomod, "\nreplace "+GroveModule+" => "+repoRoot(t)+"\n"...)
+	if err := os.WriteFile(filepath.Join(base, "go.mod"), gomod, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	goTool(t, base, "mod", "tidy")
 	goTool(t, base, "vet", "./...")
 	goTool(t, base, "build", "./...")

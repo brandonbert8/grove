@@ -20,10 +20,23 @@ type GenerateResult struct {
 	Notices []string
 }
 
-// Generate runs `grove generate <kind> <name>` inside the project found
-// above rootDir. Invalid names/kinds are UsageErrors (exit 2); anything
-// else is a runtime error with hints added by the command layer.
+// GenerateOptions tunes a generator. The zero value matches the classic
+// output, so existing callers keep the same behavior.
+type GenerateOptions struct {
+	// CRUD expands `resource` into a full REST slice: list, get, create,
+	// update and delete with path params, validation and a smoke test.
+	CRUD bool
+}
+
+// Generate runs `grove generate <kind> <name>` with the default options.
 func Generate(rootDir, kind, name string) (GenerateResult, error) {
+	return GenerateWithOptions(rootDir, kind, name, GenerateOptions{})
+}
+
+// GenerateWithOptions runs one generator inside the project found above
+// rootDir. Invalid names/kinds are UsageErrors (exit 2); anything else is
+// a runtime error with hints added by the command layer.
+func GenerateWithOptions(rootDir, kind, name string, opts GenerateOptions) (GenerateResult, error) {
 	var res GenerateResult
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !validName.MatchString(name) {
@@ -98,10 +111,15 @@ func Generate(rootDir, kind, name string) (GenerateResult, error) {
 			res.Notices = append(res.Notices, notice)
 		}
 	case "resource":
-		// The `nest generate resource` equivalent: a full CRUD slice
+		// The `nest generate resource` equivalent: a resource slice
 		// (module + service + controller) plus a smoke test, wired
-		// into main.go like `module`.
-		changes, err := writeFilesCollect(target, resourceFiles(name))
+		// into main.go like `module`. --crud expands it to the full
+		// REST surface (list/get/create/update/delete).
+		files := resourceFiles(name)
+		if opts.CRUD {
+			files = crudResourceFiles(name)
+		}
+		changes, err := writeFilesCollect(target, files)
 		if err != nil {
 			return res, err
 		}
