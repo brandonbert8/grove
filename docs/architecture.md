@@ -208,9 +208,10 @@ Grove copies NestJS developer experience, never its runtime magic:
   responses like a docs-coverage `vet`.
 - **Declarative binding (official form).** `grove.HandleBody*` for
   bodies plus `pipes.HandleQuery` / `pipes.HandlePath` /
-  `pipes.HandleBodyQuery` for params: controller methods take
-  `(ctx, dto)` and return `(payload, error)`, the wrapper owns
-  decode + bind + strict-validate + status dispatch. `pipes.Body[T]`
+  `pipes.HandleBodyQuery` / `pipes.HandleBodyPath` for params:
+  controller methods take `(ctx, dto)` and return
+  `(payload, error)`, the wrapper owns decode + bind +
+  strict-validate + status dispatch. `pipes.Body[T]`
   / `BindQuery` / `BindHeader` / `BindPath` stay as the manual
   escape hatch; `pipes.Path[T]` / `pipes.Query[T]` coerce single
   params with `*HttpError` 400s (the `ParseIntPipe` equivalent, but
@@ -248,6 +249,12 @@ Grove copies NestJS developer experience, never its runtime magic:
   and the real error before writing the sanitized JSON envelope. Clients
   never see internals; operators still get correlation with the request
   logs produced by `middleware.Logging`.
+- **Zero-friction setup.** `grove new` without arguments is an
+  interactive wizard (create-next-app style): it asks for the module
+  path, port, OpenAPI docs, module isolation, dependency install and
+  whether to start the server, writes a ready `.env`, runs `go mod tidy`
+  and can boot the app. `--install`/`--start` provide the same
+  automation non-interactively for CI and scripts.
 - **Maintainable by default.** `grove check` is one gate for local and
   CI use: `gofmt -l`, `go vet`, `go test`, then the same module/wiring/
   architecture audit as `grove doctor` (reused via `AuditProject`, so
@@ -274,10 +281,10 @@ grovtest, and the middleware pack since v0.2.0; the rest remains reserved):
 - **Cron** (`packages/cron`), **Queue** (`packages/queue`) — background
   runners started/stopped with `App` lifecycle.
  - **Plugins** — `Plugin.Apply(app)` before `app.Run`.
-- **v1 scope (runtime-only DI):** `Singleton`/`Transient` plus
+- **v1.0.0 (done):** runtime-only DI (`Singleton`/`Transient` plus
   request-scoped `di.RequestScoped` resolved from a per-request
-  `di.Scope` (`grove.RequestScope` middleware +
-  `grove.InjectRequest`, the NestJS `Scope.REQUEST` equivalent).
-  `grove wire --emit` codegen is parked as post-v1 research, OTel
-  stays optional, and there are no DB/migration or Docker/K8s
-  scaffolds (wire external stores via `OnStart`/`OnStop`).
+  `di.Scope`: `grove.RequestScope` middleware + `grove.InjectRequest`,
+  the NestJS `Scope.REQUEST` equivalent). `grove wire --emit` codegen
+  is parked as post-v1 research, OTel stays optional, and there are no
+  DB/migration or Docker/K8s scaffolds (wire external stores via
+  `OnStart`/`OnStop`).

@@ -8,6 +8,38 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Interactive `grove new` wizard (create-next-app style): with no
+  arguments it asks for project name, Go module path, port, OpenAPI
+  docs, module isolation, dependency install and whether to start the
+  server, then scaffolds and configures everything. The generated
+  project gets a ready-to-run `.env` with the chosen port.
+- `--install` and `--start` flags on `grove new` for the same automation
+  non-interactively (CI, scripts).
+- `grove g resource <name> --crud` generates a complete REST slice:
+  list, get, create, update and delete, with typed path params, a
+  validated update DTO and an end-to-end smoke test. It builds on the
+  new `pipes.HandleBodyPath`/`HandleBodyPathOK` declarative handlers
+  (the `@Body()` + `@Param()` pair), so update endpoints bind body and
+  path in one line. The scaffold smoke test now compiles and runs a
+  generated CRUD resource.
+- `pipes.HandleBodyPath` / `HandleBodyPathOK` complete the declarative
+  handler family for body+path endpoints, with the same 400/422
+  contract as `HandleBody`, `HandleQuery` and `HandlePath`.
+
+### Changed
+
+- Source is gofmt-clean again (including LF normalization for
+  reproducible formatting checks on Windows), so `grove check`,
+  `make check` and CI agree.
+
+## [1.0.0] - 2026-12-05
+
+The first stable release. Grove v1 targets large, long-lived Go
+projects: NestJS-grade structure without runtime magic, a small
+dependency surface (Chi + bcrypt), and fail-fast defaults.
+
+### Added
+
 - Low-boilerplate wiring: `App.RegisterDefs` / `MustRegisterDefs` accept
   `*ModuleDef` directly (no `AsModule()`), `grove.Routes(prefix, endpoints...)`
   replaces `ControllerDef{... Endpoints: []grove.Endpoint{...}}`, and the

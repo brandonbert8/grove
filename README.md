@@ -7,7 +7,7 @@
 _Composition over magic · compile-time over reflection · clear boundaries from `GET /hello` to microservices._
 
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
-[![Release](https://img.shields.io/badge/release-v0.2.0-blue)](https://github.com/brandonbert8/grove/tags)
+[![Release](https://img.shields.io/badge/release-v1.0.0-blue)](https://github.com/brandonbert8/grove/tags)
 [![CI](https://github.com/brandonbert8/grove/actions/workflows/ci.yml/badge.svg)](https://github.com/brandonbert8/grove/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Deps](https://img.shields.io/badge/deps-chi_%2B_x%2Fcrypto-lightgrey)](go.mod)
@@ -36,7 +36,7 @@ _Composition over magic · compile-time over reflection · clear boundaries from
 | `@Injectable()` + constructor DI | `Singleton` / `Transient` / `Provide` + `grove.Inject[T]` / `grove.Wire(app, NewXxxController)`; `ProvideAs[I]` binds implementations to interfaces, `DependsOn`/`Dep[T]()` declares graph edges |
 | `@UseGuards()` / `APP_GUARD` | `UseGuard()` / per-controller `Middleware` / `app.UseGuards()` |
 | `@UseInterceptors()` / `APP_INTERCEPTOR` | `app.UseInterceptors()` + `grove.WrapData()` / `MapResponse()` |
-| `ValidationPipe` + `@Body()` / `@Query()` / `@Param()` | `grove.HandleBody(fn, 201)` / `pipes.HandleQuery` / `pipes.HandlePath` / `pipes.HandleBodyQuery` (decode + bind + strict-validate + dispatch). `pipes.Body[T]` / `BindQuery` / `BindHeader` / `BindPath` stay as the manual escape hatch |
+| `ValidationPipe` + `@Body()` / `@Query()` / `@Param()` | `grove.HandleBody(fn, 201)` / `pipes.HandleQuery` / `pipes.HandlePath` / `pipes.HandleBodyQuery` / `pipes.HandleBodyPath` (decode + bind + strict-validate + dispatch). `pipes.Body[T]` / `BindQuery` / `BindHeader` / `BindPath` stay as the manual escape hatch |
 | `ParseIntPipe` | `pipes.Path[int](c, "id")` — one generic, not one class per type |
 | `@ApiOperation` + Swagger | `WithSummary/Tags/Responses/Security` options + `openapi.WithBody[DTO]()` / `WithResponse[DTO]()` (shared `$ref` components) + `openapi.Mount` (+ `openapi.Lint`), with app-scoped schemes via `App.RegisterSecurityScheme` |
 | Passport JWT | `auth.Service` + `AuthGuard` + `RequireRole` |
@@ -63,13 +63,18 @@ git clone https://github.com/brandonbert8/grove && cd grove && go build ./...
 ```
 
 ```bash
-grove new myapp
+grove new                  # interactive: name, module path, port, docs, install, start
+grove new myapp --install  # scripted: scaffold + go mod tidy
 cd myapp
-go mod tidy
-go run .
+grove dev
 curl localhost:3000/hello   # {"message":"Hello Grove"}
 curl localhost:3000/healthz # {"status":"ok"}
 ```
+
+Running `grove new` with no arguments asks a few questions (like
+`create-next-app`), writes the project, installs dependencies and can
+start the dev server for you. Pass `--install` / `--start` to get the
+same automation non-interactively.
 
 Or wire it up by hand:
 
@@ -442,6 +447,7 @@ Other:
   version     Print the Grove CLI version
 
 Examples:
+  grove new
   grove new api
   cd api
   grove dev
@@ -449,9 +455,12 @@ Examples:
 ```
 
 ```bash
+grove new                               # interactive setup wizard
+grove new demo --install --start        # automated: scaffold, tidy, run
 grove new demo --grove-version v0.2.0   # pin the framework version
 grove g module billing                  # scaffold + register in main.go
-grove g resource billing                # full slice: module + service + controller + smoke test
+grove g resource billing                # slice: module + service + controller + smoke test
+grove g resource billing --crud         # full REST: list/get/create/update/delete + test
 grove g controller billing              # add a controller (reports wiring)
 grove g service billing                 # add a service (patches providers)
 grove g guard jwt                       # CanActivate guard (also: pipe|filter|interceptor)
@@ -583,13 +592,19 @@ bcrypt + refresh rotation, required/strict config, self-wiring
 HTTP middleware with bounded-cardinality route labels, in-flight gauge,
 duration histogram, and a text exposition handler.
 
-**v1** — runtime-only DI (`Singleton`/`Transient` + request-scoped
-`ProvideRequest`/`InjectRequest` via `grove.RequestScope`, NestJS
-`Scope.REQUEST` equivalent), strict providers + export validation
-opt-in, `setGlobalPrefix("/v1")` scaffold default, `ENV` validation,
-no DB/migrations (bring Prisma/TypeORM-style tooling, wire pools via
-`OnStart`/`OnStop`), no Docker/K8s scaffolds. OTel stays optional
-post-v1; `grove wire --emit` stays experimental and is not required.
+**v1.0.0 (done)** — runtime-only DI (`Singleton`/`Transient` +
+request-scoped `ProvideRequest`/`InjectRequest` via
+`grove.RequestScope`, the NestJS `Scope.REQUEST` equivalent), strict
+providers + export validation opt-in, `SetGlobalPrefix("/v1")` scaffold
+default, `ENV` validation, transactional module registration, provider
+warmup, and a full CRUD resource generator
+(`grove g resource <name> --crud`). No DB/migrations (bring
+Prisma/TypeORM-style tooling, wire pools via `OnStart`/`OnStop`) and no
+Docker/K8s scaffolds by design. OTel stays optional.
+
+**v1.x** — incremental ergonomics: more generator options, richer
+`grove doctor`/`grove check` rules, and continued performance work.
+`grove wire --emit` stays experimental and is not required.
 
 **Later** — WebSockets (`packages/ws`), gRPC (`packages/grpc`), GraphQL,
 cron jobs, queue workers, plugin system, OTel middleware, Docker/K8s
